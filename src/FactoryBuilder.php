@@ -51,6 +51,8 @@ class FactoryBuilder extends EloquentFactoryBuilder
 
         $this->mapper->factoryInsert($results);
 
+        $this->callAfterCreating($results instanceof Collection ? $results : new Collection([$results]));
+
         return $results;
     }
 
@@ -63,7 +65,11 @@ class FactoryBuilder extends EloquentFactoryBuilder
     public function make(array $attributes = [])
     {
         if ($this->amount === null) {
-            return $this->makeInstance($attributes);
+            $instance = $this->makeInstance($attributes);
+
+            $this->callAfterMaking(new Collection([$instance]));
+
+            return $instance;
         } else {
             $results = [];
 
@@ -71,7 +77,11 @@ class FactoryBuilder extends EloquentFactoryBuilder
                 $results[] = $this->makeInstance($attributes);
             }
 
-            return new Collection($results);
+            $results = new Collection($results);
+
+            $this->callAfterMaking($results);
+
+            return $results;
         }
     }
 

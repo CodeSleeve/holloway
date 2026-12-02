@@ -104,6 +104,76 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_runs_the_after_making_callbacks_on_the_entities_it_makes()
+    {
+        // given
+        $factory = $this->factory();
+        $factory->afterMaking(Pup::class, fn(Pup $pup, Faker $faker) => $pup->setCoat('after making'));
+
+        // when
+        $pup = $factory->of(Pup::class)->make();
+        $pups = $factory->of(Pup::class)->times(2)->make();
+
+        // then
+        $this->assertSame('after making', $pup->coat);
+        $this->assertSame(['after making', 'after making'], $pups->map(fn($pup) => $pup->coat)->all());
+    }
+
+    /** @test */
+    public function it_runs_the_after_creating_callbacks_once_per_entity_after_storing_it()
+    {
+        // given
+        $this->buildFixtures();
+        $stored = [];
+        $factory = $this->factory();
+        $factory->afterCreating(Pup::class, function (Pup $pup) use (&$stored) {
+            $stored[] = Capsule::table('pups')->where('id', $pup->id)->exists();
+        });
+
+        // when
+        $factory->of(Pup::class)->create();
+        $factory->of(Pup::class)->times(3)->create();
+
+        // then
+        $this->assertSame([true, true, true, true], $stored);
+    }
+
+    /** @test */
+    public function it_does_not_run_after_creating_callbacks_when_it_only_makes()
+    {
+        // given
+        $calls = 0;
+        $factory = $this->factory();
+        $factory->afterCreating(Pup::class, function () use (&$calls) { $calls++; });
+
+        // when
+        $factory->of(Pup::class)->times(2)->make();
+
+        // then
+        $this->assertSame(0, $calls);
+    }
+
+    /** @test */
+    public function it_runs_the_after_callbacks_of_the_active_states_only()
+    {
+        // given
+        $this->buildFixtures();
+        $calls = [];
+        $factory = $this->factory();
+        $factory->state(Pup::class, 'spotted', ['coat' => 'spotted']);
+        $factory->afterMakingState(Pup::class, 'spotted', function () use (&$calls) { $calls[] = 'making'; });
+        $factory->afterCreatingState(Pup::class, 'spotted', function () use (&$calls) { $calls[] = 'creating'; });
+
+        // when
+        $factory->of(Pup::class)->create();
+        $this->assertSame([], $calls);
+        $factory->of(Pup::class)->state('spotted')->create();
+
+        // then
+        $this->assertSame(['making', 'creating'], $calls);
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
