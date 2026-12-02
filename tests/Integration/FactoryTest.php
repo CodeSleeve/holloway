@@ -104,6 +104,46 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_resolves_the_holloway_manager_from_the_container_when_it_is_not_given()
+    {
+        // given
+        $previous = Container::getInstance();
+        $container = new Container;
+        $container->instance(Holloway::class, Holloway::instance());
+        Container::setInstance($container);
+
+        try {
+            // when
+            $factory = Factory::construct(FakerFactory::create(), __DIR__ . '/no-factories');
+            $factory->define(Pup::class, fn() => ['pack_id' => 1, 'first_name' => 'Resolved', 'last_name' => 'Pup', 'coat' => 'brindle']);
+
+            // then
+            $this->assertSame('Resolved', $factory->of(Pup::class)->make()->first_name);
+        } finally {
+            Container::setInstance($previous);
+        }
+    }
+
+    /** @test */
+    public function it_throws_a_clear_exception_when_there_is_no_manager_to_resolve()
+    {
+        // given
+        $previous = Container::getInstance();
+        Container::setInstance(new Container);
+
+        try {
+            // then
+            $this->expectException(InvalidArgumentException::class);
+            $this->expectExceptionMessage('No Holloway manager was given');
+
+            // when
+            Factory::construct(FakerFactory::create(), __DIR__ . '/no-factories');
+        } finally {
+            Container::setInstance($previous);
+        }
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
