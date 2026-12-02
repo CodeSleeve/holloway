@@ -110,7 +110,7 @@ class FactoryBuilder extends EloquentFactoryBuilder
             }
 
             if ($attribute instanceof static) {
-                $attribute = $attribute->create()->getKey();
+                $attribute = $attribute->mapper->getIdentifier($attribute->create());
             }
         }
 
