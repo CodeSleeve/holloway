@@ -120,6 +120,21 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_creates_nothing_when_create_many_is_given_no_attributes()
+    {
+        // given
+        $this->buildFixtures();
+
+        // when
+        $pups = $this->factory()->of(Pup::class)->createMany([]);
+
+        // then
+        $this->assertInstanceOf(Collection::class, $pups);
+        $this->assertCount(0, $pups);
+        $this->assertSame(6, Capsule::table('pups')->count());
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
