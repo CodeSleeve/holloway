@@ -144,6 +144,25 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_does_not_need_the_container_when_a_manager_is_given()
+    {
+        // given
+        $previous = Container::getInstance();
+        Container::setInstance(new Container);
+
+        try {
+            // when
+            $factory = Factory::construct(FakerFactory::create(), __DIR__ . '/no-factories', Holloway::instance());
+            $factory->define(Pup::class, fn() => ['pack_id' => 1, 'first_name' => 'Given', 'last_name' => 'Pup', 'coat' => 'brindle']);
+
+            // then
+            $this->assertSame('Given', $factory->of(Pup::class)->make()->first_name);
+        } finally {
+            Container::setInstance($previous);
+        }
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
