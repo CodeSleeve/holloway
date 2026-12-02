@@ -174,6 +174,23 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_runs_after_making_callbacks_before_after_creating_callbacks_when_creating()
+    {
+        // given
+        $this->buildFixtures();
+        $calls = [];
+        $factory = $this->factory();
+        $factory->afterMaking(Pup::class, function () use (&$calls) { $calls[] = 'making'; });
+        $factory->afterCreating(Pup::class, function () use (&$calls) { $calls[] = 'creating'; });
+
+        // when
+        $factory->of(Pup::class)->times(2)->create();
+
+        // then
+        $this->assertSame(['making', 'making', 'creating', 'creating'], $calls);
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
