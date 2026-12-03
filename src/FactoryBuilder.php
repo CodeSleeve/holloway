@@ -118,7 +118,7 @@ class FactoryBuilder extends EloquentFactoryBuilder
 
         $attributes = $this->getRawAttributes($attributes);
         $record = $this->mapper->instantiateEntity($attributes);
-        $record->mapperFill($attributes);
+        $this->mapper->factoryFill($record, $attributes);
 
         return $record;
     }

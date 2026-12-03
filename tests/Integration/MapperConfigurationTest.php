@@ -132,6 +132,22 @@ class MapperConfigurationTest extends TestCase
     }
 
     /** @test */
+    public function it_fills_an_entity_for_a_factory_through_the_entitys_mapper_fill_method()
+    {
+        // given
+        $mapper = Holloway::instance()->getMapper(Pup::class);
+        $pup = $mapper->instantiateEntity([]);
+
+        // when
+        $filled = $mapper->factoryFill($pup, ['first_name' => 'Filled', 'coat' => 'merle']);
+
+        // then
+        $this->assertSame($pup, $filled);
+        $this->assertSame('Filled', $pup->first_name);
+        $this->assertSame('merle', $pup->coat);
+    }
+
+    /** @test */
     public function it_inserts_an_entity_with_the_key_it_already_has_when_the_key_doesnt_increment()
     {
         // given

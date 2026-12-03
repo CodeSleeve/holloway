@@ -475,6 +475,20 @@ abstract class Mapper
     }
 
     /**
+     * This method will be called by Holloway's test factories to fill an entity they have instantiated
+     * (with instantiateEntity()) with the attributes of a factory definition. By default it calls the
+     * mapperFill() method that your entities implement; override it if an entity is filled another way.
+     *
+     * @param  TEntity  $entity
+     * @param  array<string, mixed>  $attributes
+     * @return mixed
+     */
+    public function factoryFill($entity, array $attributes)
+    {
+        return $entity->mapperFill($attributes);
+    }
+
+    /**
      * Persist a collection of entities into storage.
      *
      * @param  iterable<TEntity>  $entities

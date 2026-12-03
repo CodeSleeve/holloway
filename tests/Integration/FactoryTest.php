@@ -9,7 +9,7 @@ use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Support\Collection;
 use CodeSleeve\Holloway\{Factory, Holloway, HollowayServiceProvider};
-use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Pack, Pup};
+use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Pack, PlainPack, Pup};
 use CodeSleeve\Holloway\Tests\Helpers\CanBuildTestFixtures;
 
 class FactoryTest extends TestCase
@@ -25,6 +25,7 @@ class FactoryTest extends TestCase
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\CollarMapper',
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\CompanyMapper',
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\PackMapper',
+            'CodeSleeve\Holloway\Tests\Fixtures\Mappers\PlainPackMapper',
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\PupFoodMapper',
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\PupMapper',
             'CodeSleeve\Holloway\Tests\Fixtures\Mappers\UserMapper',
@@ -188,6 +189,26 @@ class FactoryTest extends TestCase
 
         // then
         $this->assertSame(['making', 'making', 'creating', 'creating'], $calls);
+    }
+
+    /** @test */
+    public function it_fills_entities_through_the_mappers_factory_fill_method()
+    {
+        // given
+        $this->buildFixtures();
+        $factory = $this->factory();
+        $factory->define(PlainPack::class, fn(Faker $faker) => ['name' => 'Plain Pack']);
+
+        // when
+        $made = $factory->of(PlainPack::class)->make();
+        $created = $factory->of(PlainPack::class)->create(['name' => 'Stored Plain Pack']);
+
+        // then
+        $this->assertFalse(method_exists($made, 'mapperFill'));
+        $this->assertSame('Plain Pack', $made->name());
+        $this->assertNull($made->id());
+        $this->assertNotNull($created->id());
+        $this->assertSame('Stored Plain Pack', Capsule::table('packs')->where('id', $created->id())->value('name'));
     }
 
     /** @test */
