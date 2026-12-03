@@ -496,6 +496,22 @@ abstract class Mapper
     }
 
     /**
+     * This method will be called by Holloway's class-based test factories whenever they set a relationship of an
+     * entity: a belongs-to parent (from for(), a nested factory or an entity under the relationship's name), the
+     * children of has() and hasAttached(), and the parent of each child. $related is an entity, a Collection of
+     * entities (for a has-many or belongs-to-many relationship) or null. By default it calls factoryFill() with
+     * only that relationship; override it if your entities set their relationships another way.
+     *
+     * @param  TEntity  $entity
+     * @param  mixed    $related
+     * @return mixed
+     */
+    public function factoryFillRelation($entity, string $relationship, $related)
+    {
+        return $this->factoryFill($entity, [$relationship => $related]);
+    }
+
+    /**
      * Persist a collection of entities into storage.
      *
      * @param  iterable<TEntity>  $entities

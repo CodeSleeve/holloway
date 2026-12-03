@@ -392,26 +392,27 @@ abstract class EntityFactory
 
     /**
      * Return the resolved attributes of the entity, or a list of them when a count is set. Nested factories and
-     * for() factories are stored, as they are by make(), because their keys are needed.
+     * for() factories are created (stored), because their keys are needed.
      *
      * @param  array<string, mixed>  $overrides
      * @return array<string, mixed>|list<array<string, mixed>>
      */
     public function raw(array $overrides = []) : array
     {
-        $parents = $this->amount() > 0 ? $this->resolveParents() : [];
+        $parents = $this->amount() > 0 ? $this->resolveParents(true) : [];
         $attributes = [];
 
         for ($index = 0; $index < $this->amount(); $index++) {
-            $attributes[] = $this->attributesFor($overrides, $index, $parents);
+            $attributes[] = $this->attributesFor($overrides, $index, $parents, true);
         }
 
         return $this->count === null ? $attributes[0] : $attributes;
     }
 
     /**
-     * Make the entity (or a collection of them) without storing it. A parent that is needed for its key (a nested
-     * factory or a for() factory) is still stored.
+     * Make the entity (or a collection of them) without touching the database. Its for() parents, nested factories,
+     * has() children and hasAttached() entities are made too, and linked to it by object. A foreign key is only set
+     * when the parent already has a key (an existing or recycled entity).
      *
      * @param  array<string, mixed>  $overrides
      * @return TEntity|Collection<int, TEntity>
@@ -422,8 +423,8 @@ abstract class EntityFactory
     }
 
     /**
-     * Make the entity (or a collection of them) and store it through the mapper's factoryInsert(). Then create its
-     * has() and hasAttached() children.
+     * Make the entity (or a collection of them) and store it through the mapper's factoryInsert(). Its for() parents
+     * and nested factories are created first; its has() and hasAttached() children are created after it.
      *
      * @param  array<string, mixed>  $overrides
      * @return TEntity|Collection<int, TEntity>
@@ -440,13 +441,13 @@ abstract class EntityFactory
     protected function build(array $overrides, bool $persist) : Collection
     {
         $mapper = $this->mapper();
-        $parents = $this->amount() > 0 ? $this->resolveParents() : [];
+        $parents = $this->amount() > 0 ? $this->resolveParents($persist) : [];
         $entities = new Collection();
 
         for ($index = 0; $index < $this->amount(); $index++) {
-            $attributes = $this->attributesFor($overrides, $index, $parents);
+            $attributes = $this->attributesFor($overrides, $index, $parents, $persist);
             $entity = $mapper->instantiateEntity($attributes);
-            $mapper->factoryFill($entity, $attributes);
+            $this->fill($entity, $attributes);
 
             $entities->push($entity);
         }
@@ -455,11 +456,34 @@ abstract class EntityFactory
 
         if ($persist) {
             $this->persist($entities);
-            $this->createChildren($entities);
+        }
+
+        $this->buildChildren($entities, $persist);
+
+        if ($persist) {
             $this->callAfter($this->afterCreating, $entities);
         }
 
         return $entities;
+    }
+
+    /**
+     * Fill an entity that was just instantiated: its relationships (the attributes named after a relationship of the
+     * mapper) through the mapper's factoryFillRelation(), one at a time, and everything else through factoryFill().
+     *
+     * @param  TEntity               $entity
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function fill(mixed $entity, array $attributes) : void
+    {
+        $mapper = $this->mapper();
+        $relations = array_filter($attributes, fn($key) => $mapper->hasRelationship((string) $key), ARRAY_FILTER_USE_KEY);
+
+        $mapper->factoryFill($entity, array_diff_key($attributes, $relations));
+
+        foreach ($relations as $name => $related) {
+            $mapper->factoryFillRelation($entity, (string) $name, $related);
+        }
     }
 
     /**
@@ -483,9 +507,10 @@ abstract class EntityFactory
      *
      * @param  array<string, mixed>  $overrides
      * @param  list<array{string, BelongsTo, object}>  $parents
+     * @param  bool  $persist  Whether nested factories are created (true) or only made (false)
      * @return array<string, mixed>
      */
-    protected function attributesFor(array $overrides, int $index, array $parents) : array
+    protected function attributesFor(array $overrides, int $index, array $parents, bool $persist) : array
     {
         $attributes = $this->definition();
         $explicit = [];
@@ -502,7 +527,7 @@ abstract class EntityFactory
         $attributes = array_merge($attributes, $overrides);
         $explicit = [...$explicit, ...$parentKeys, ...array_keys($overrides)];
 
-        return $this->expandAttributes($attributes, $explicit);
+        return $this->expandAttributes($attributes, $explicit, $persist);
     }
 
     /**
@@ -522,7 +547,8 @@ abstract class EntityFactory
     }
 
     /**
-     * Set the key and the relation of each for() parent. Returns the attributes and the names of the attributes set.
+     * Set the relation of each for() parent, and its key when it has one. Returns the attributes and the names of the
+     * attributes that for() sets (the foreign key counts as set even when the parent has no key yet).
      *
      * @param  array<string, mixed>  $attributes
      * @param  list<array{string, BelongsTo, object}>  $parents
@@ -533,7 +559,7 @@ abstract class EntityFactory
         $explicit = [];
 
         foreach ($parents as [$name, $relationship, $parent]) {
-            $attributes[$relationship->getForeignKeyName()] = static::keyOf($parent, $relationship->getLocalKeyName());
+            $attributes = static::withForeignKey($attributes, $relationship, $parent);
             $attributes[$name] = $parent;
 
             $explicit[] = $relationship->getForeignKeyName();
@@ -550,11 +576,15 @@ abstract class EntityFactory
      * entity it builds. An entity under the name of a belongs-to relationship sets the foreign key too, unless the
      * foreign key was given explicitly.
      *
+     * When only making ($persist is false), nested factories are made, not created. A made entity has no key, so the
+     * foreign key is left out; an attribute that would get the key of a made entity is left out too, and the entity is
+     * set as the belongs-to relationship that uses the attribute as its foreign key, if there is exactly one.
+     *
      * @param  array<string, mixed>  $attributes
      * @param  list<int|string>      $explicit  The attributes set after the definition: by states, for() or the caller
      * @return array<string, mixed>
      */
-    protected function expandAttributes(array $attributes, array $explicit) : array
+    protected function expandAttributes(array $attributes, array $explicit, bool $persist = true) : array
     {
         $mapper = $this->mapper();
 
@@ -579,10 +609,21 @@ abstract class EntityFactory
                     continue;
                 }
 
-                $related = $this->resolveFactory($value, (string) $key);
+                $related = $this->resolveFactory($value, (string) $key, $persist);
 
                 if (!$relationship) {
-                    $attributes[$key] = static::keyOf($related);
+                    unset($attributes[$key]);
+
+                    if (($relatedKey = static::keyOf($related)) !== null) {
+                        $attributes[$key] = $relatedKey;
+                    }
+
+                    $byKey = $persist ? null : $this->belongsToByForeignKey((string) $key, get_class($related));
+
+                    if ($byKey !== null && !array_key_exists($byKey, $attributes)) {
+                        $attributes[$byKey] = $related;
+                    }
+
                     continue;
                 }
 
@@ -592,7 +633,7 @@ abstract class EntityFactory
             $attributes[$key] = $value;
 
             if ($relationship && is_object($value) && !$keyIsExplicit) {
-                $attributes[$relationship->getForeignKeyName()] = static::keyOf($value, $relationship->getLocalKeyName());
+                $attributes = static::withForeignKey($attributes, $relationship, $value);
             }
         }
 
@@ -600,11 +641,11 @@ abstract class EntityFactory
     }
 
     /**
-     * Return a recycled entity of the factory's class, or else create one with the factory.
+     * Return a recycled entity of the factory's class, or else create (or make) one with the factory.
      *
      * @param  EntityFactory<object>  $factory
      */
-    protected function resolveFactory(EntityFactory $factory, string $attribute) : object
+    protected function resolveFactory(EntityFactory $factory, string $attribute, bool $persist) : object
     {
         $recycled = $this->recycle[$factory->getEntityClassName()] ?? [];
 
@@ -612,7 +653,8 @@ abstract class EntityFactory
             return $recycled[array_rand($recycled)];
         }
 
-        $entity = $this->withRecycled($factory)->create();
+        $factory = $this->withRecycled($factory);
+        $entity = $persist ? $factory->create() : $factory->make();
 
         if ($entity instanceof Collection) {
             throw new InvalidArgumentException(
@@ -626,21 +668,23 @@ abstract class EntityFactory
     /**
      * @return list<array{string, BelongsTo, object}>
      */
-    protected function resolveParents() : array
+    protected function resolveParents(bool $persist) : array
     {
-        return array_map(function (array $parent) {
+        return array_map(function (array $parent) use ($persist) {
             [$name, $relationship, $entity] = $parent;
 
-            return [$name, $relationship, $entity instanceof self ? $this->resolveFactory($entity, $name) : $entity];
+            return [$name, $relationship, $entity instanceof self ? $this->resolveFactory($entity, $name, $persist) : $entity];
         }, $this->parents);
     }
 
     /**
-     * Create the has() and hasAttached() children of each entity and fill the entity's relations with them.
+     * Build the has() and hasAttached() children of each entity (created when $persist is true, made otherwise) and
+     * fill the entity's relations with them. Each child's relationship back to the entity is filled too, when its
+     * mapper has exactly one.
      *
      * @param  Collection<int, TEntity>  $entities
      */
-    protected function createChildren(Collection $entities) : void
+    protected function buildChildren(Collection $entities, bool $persist) : void
     {
         if ($this->children === []) {
             return;
@@ -655,23 +699,31 @@ abstract class EntityFactory
                 $factory = $this->withRecycled($factory);
 
                 if ($relationship instanceof BelongsToMany) {
-                    $related = $this->collect($factory->create());
-                    $this->attach($entity, $relationship, $related, $pivot);
+                    $related = $this->collect($persist ? $factory->create() : $factory->make());
+
+                    if ($persist) {
+                        $this->attach($entity, $relationship, $related, $pivot);
+                    }
+
+                    $this->fillInverseOfAttached($entity, $relationship, $factory, $related);
                 } else {
                     $inverse = $this->inverseOf($relationship, $factory);
+                    $key = static::keyOf($entity, $relationship->getLocalKeyName());
 
-                    $factory = $inverse !== null
-                        ? $factory->for($entity, $inverse)
-                        : $factory->state([$relationship->getForeignKeyName() => static::keyOf($entity, $relationship->getLocalKeyName())]);
+                    if ($inverse !== null) {
+                        $factory = $factory->for($entity, $inverse);
+                    } elseif ($key !== null) {
+                        $factory = $factory->state([$relationship->getForeignKeyName() => $key]);
+                    }
 
-                    $related = $this->collect($factory->create());
+                    $related = $this->collect($persist ? $factory->create() : $factory->make());
                 }
 
                 $relations[$name] = ($relations[$name] ?? new Collection())->concat($related);
             }
 
             foreach ($relations as $name => $related) {
-                $mapper->factoryFill($entity, [$name => $mapper->getRelationship($name) instanceof HasOne ? $related->first() : $related->values()]);
+                $mapper->factoryFillRelation($entity, $name, $mapper->getRelationship($name) instanceof HasOne ? $related->first() : $related->values());
             }
         }
     }
@@ -693,6 +745,70 @@ abstract class EntityFactory
                 $relationship->getPivotForeignKeyName() => static::keyOf($relatedEntity, $relationship->getForeignKeyName()),
             ], $pivot));
         }
+    }
+
+    /**
+     * Fill the belongs-to-many relationship of each related entity that leads back to the entity through the same
+     * pivot table (if its mapper has exactly one) with the entity.
+     *
+     * @param  EntityFactory<object>    $factory
+     * @param  Collection<int, object>  $related
+     */
+    protected function fillInverseOfAttached(object $entity, BelongsToMany $relationship, EntityFactory $factory, Collection $related) : void
+    {
+        $relatedMapper = $factory->mapper();
+        $inverses = array_keys(array_filter(
+            $relatedMapper->getRelationships(),
+            fn($inverse) => $inverse instanceof BelongsToMany
+                && is_a($this->getEntityClassName(), (string) $inverse->getEntityName(), true)
+                && $inverse->getPivotTable() === $relationship->getPivotTable()
+                && $inverse->getPivotLocalKeyName() === $relationship->getPivotForeignKeyName()
+                && $inverse->getPivotForeignKeyName() === $relationship->getPivotLocalKeyName()
+        ));
+
+        if (count($inverses) !== 1) {
+            return;
+        }
+
+        foreach ($related as $relatedEntity) {
+            $relatedMapper->factoryFillRelation($relatedEntity, (string) $inverses[0], new Collection([$entity]));
+        }
+    }
+
+    /**
+     * Return the name of the belongs-to relationship of this factory's mapper that has the given foreign key and leads
+     * to the given entity class, if there is exactly one.
+     */
+    protected function belongsToByForeignKey(string $foreignKey, string $relatedEntity) : ?string
+    {
+        $found = array_keys(array_filter(
+            $this->mapper()->getRelationships(),
+            fn($relationship) => $relationship instanceof BelongsTo
+                && $relationship->getForeignKeyName() === $foreignKey
+                && is_a($relatedEntity, (string) $relationship->getEntityName(), true)
+        ));
+
+        return count($found) === 1 ? (string) $found[0] : null;
+    }
+
+    /**
+     * Set the foreign key of a belongs-to relationship to the key of the parent, or leave it out when the parent has
+     * no key yet (an entity that was only made).
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    protected static function withForeignKey(array $attributes, BelongsTo $relationship, object $parent) : array
+    {
+        $key = static::keyOf($parent, $relationship->getLocalKeyName());
+
+        if ($key === null) {
+            unset($attributes[$relationship->getForeignKeyName()]);
+        } else {
+            $attributes[$relationship->getForeignKeyName()] = $key;
+        }
+
+        return $attributes;
     }
 
     /**

@@ -9,7 +9,7 @@ use CodeSleeve\Holloway\Holloway;
 use CodeSleeve\Holloway\Exceptions\UknownRelationshipException;
 use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Collar, Company, Pack, Pup, PupFood};
 use CodeSleeve\Holloway\Tests\Fixtures\Factories\{CollarFactory, PackFactory, PupFactory, PupFoodFactory};
-use CodeSleeve\Holloway\Tests\Fixtures\Mappers\SpyPupMapper;
+use CodeSleeve\Holloway\Tests\Fixtures\Mappers\{PupFoodWithPupsMapper, SpyPupMapper};
 use CodeSleeve\Holloway\Tests\Helpers\CanBuildTestFixtures;
 
 class EntityFactoryTest extends TestCase
@@ -68,8 +68,28 @@ class EntityFactoryTest extends TestCase
         return $pack;
     }
 
+    /**
+     * Run the callback and return the queries it ran on the default connection.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function queriesOf(callable $callback) : array
+    {
+        $connection = Capsule::connection();
+        $connection->flushQueryLog();
+        $connection->enableQueryLog();
+
+        try {
+            $callback();
+        } finally {
+            $connection->disableQueryLog();
+        }
+
+        return $connection->getQueryLog();
+    }
+
     /** @test */
-    public function it_makes_an_entity_without_storing_it_but_stores_the_parent_it_needs_a_key_for()
+    public function it_makes_an_entity_and_its_parent_without_storing_them()
     {
         // given
         $this->buildFixtures();
@@ -83,9 +103,133 @@ class EntityFactoryTest extends TestCase
         $this->assertNull($pup->id);
         $this->assertSame('Made', $pup->first_name);
         $this->assertInstanceOf(Pack::class, $pup->pack);
-        $this->assertNotNull($pup->pack->id);
-        $this->assertSame($pup->pack->id, $pup->pack_id);
-        $this->assertSame(['packs' => 1], $this->newRows($before));
+        $this->assertNull($pup->pack->id);
+        $this->assertArrayNotHasKey('pack_id', $pup->toArray());
+        $this->assertSame([], $this->newRows($before));
+    }
+
+    /** @test */
+    public function it_makes_a_whole_object_graph_without_a_single_query()
+    {
+        // given
+        $factory = PackFactory::new()->has(
+            PupFactory::new()->count(2)->has(CollarFactory::new(), 'collar')->hasAttached(PupFoodFactory::new()->count(2))
+        );
+        $pack = null;
+        $collar = null;
+
+        // when
+        $queries = $this->queriesOf(function () use ($factory, &$pack, &$collar) {
+            $pack = $factory->make();
+            $collar = CollarFactory::new()->for(PupFactory::new()->for(PackFactory::new()))->make();
+        });
+
+        // then
+        $this->assertSame([], $queries);
+
+        $this->assertNull($pack->id);
+        $this->assertCount(2, $pack->pups);
+
+        foreach ($pack->pups as $pup) {
+            $this->assertSame($pack, $pup->pack);
+            $this->assertArrayNotHasKey('pack_id', $pup->toArray());
+            $this->assertInstanceOf(Collar::class, $pup->collar);
+            $this->assertSame($pup, $pup->collar->pup);
+            $this->assertInstanceOf(Company::class, $pup->collar->company);
+            $this->assertCount(2, $pup->pupFoods);
+            $this->assertInstanceOf(Company::class, $pup->pupFoods[0]->company);
+            $this->assertArrayNotHasKey('company_id', $pup->pupFoods[0]->toArray());
+        }
+
+        $this->assertInstanceOf(Pack::class, $collar->pup->pack);
+        $this->assertNull($collar->pup->pack->id);
+    }
+
+    /** @test */
+    public function it_sets_the_foreign_key_when_making_with_a_parent_that_has_a_key()
+    {
+        // given
+        $pack = $this->packWithKey();
+
+        // when
+        $queries = $this->queriesOf(function () use ($pack, &$given, &$recycled, &$children) {
+            $given = PupFactory::new()->for($pack)->make();
+            $recycled = CollarFactory::new()->recycle($pack)->make();
+            $children = PackFactory::new()->has(PupFactory::new()->count(2))->make(['id' => 7]);
+        });
+
+        // then
+        $this->assertSame([], $queries);
+        $this->assertSame([$pack, 42], [$given->pack, $given->pack_id]);
+        $this->assertSame([$pack, 42], [$recycled->pup->pack, $recycled->pup->pack_id]);
+        $this->assertSame([7, 7], $children->pups->map(fn(Pup $pup) => $pup->pack_id)->all());
+    }
+
+    /** @test */
+    public function it_does_not_set_a_relationship_that_has_was_not_called_for()
+    {
+        // when
+        $pack = PackFactory::new()->make();
+        $pup = PupFactory::new()->make();
+
+        // then
+        $this->assertArrayNotHasKey('pups', $pack->toArray());
+        $this->assertArrayNotHasKey('collar', $pup->toArray());
+        $this->assertArrayNotHasKey('pups', $pup->pack->toArray());
+    }
+
+    /** @test */
+    public function it_sets_relationships_through_the_mappers_factory_fill_relation_when_making_and_creating()
+    {
+        // given
+        $this->buildFixtures();
+        $mappers = Holloway::instance()->getMappers();
+        $spy = new SpyPupMapper;
+        $spy->defineRelations();
+        Holloway::instance()->setMappers([Pup::class => $spy] + $mappers);
+        $factory = PupFactory::new()->has(CollarFactory::new(), 'collar')->hasAttached(PupFoodFactory::new()->count(2));
+
+        try {
+            // when
+            $made = $factory->make();
+            $madeCalls = $spy->factoryFillRelations;
+            $spy->factoryFillRelations = [];
+            $created = $factory->create();
+            $createdCalls = $spy->factoryFillRelations;
+        } finally {
+            Holloway::instance()->setMappers($mappers);
+        }
+
+        // then
+        foreach ([[$made, $madeCalls], [$created, $createdCalls]] as [$pup, $calls]) {
+            // The collar's own pup is filled by the collar's mapper, so the pup mapper sees only the pup's relations.
+            $this->assertSame(['pack', 'collar', 'pupFoods'], array_column($calls, 0));
+            $this->assertSame([$pup->pack, $pup->collar], [$calls[0][1], $calls[1][1]]);
+            $this->assertEquals($pup->pupFoods, $calls[2][1]);
+        }
+    }
+
+    /** @test */
+    public function it_fills_the_inverse_of_a_belongs_to_many_relationship()
+    {
+        // given
+        $this->buildFixtures();
+        $mappers = Holloway::instance()->getMappers();
+        $pupFoods = new PupFoodWithPupsMapper;
+        Holloway::instance()->setMappers([PupFood::class => $pupFoods] + $mappers);
+        $pupFoods->defineRelations();
+
+        try {
+            // when
+            $made = PupFactory::new()->hasAttached(PupFoodFactory::new()->count(2))->make();
+            $created = PupFactory::new()->hasAttached(PupFoodFactory::new())->create();
+        } finally {
+            Holloway::instance()->setMappers($mappers);
+        }
+
+        // then
+        $this->assertSame([[$made], [$made]], $made->pupFoods->map(fn(PupFood $food) => $food->pups->all())->all());
+        $this->assertSame([$created], $created->pupFoods[0]->pups->all());
     }
 
     /** @test */
@@ -299,7 +443,7 @@ class EntityFactoryTest extends TestCase
     }
 
     /** @test */
-    public function it_does_not_create_children_when_it_only_makes()
+    public function it_makes_children_without_storing_them_when_it_only_makes()
     {
         // given
         $this->buildFixtures();
@@ -310,6 +454,8 @@ class EntityFactoryTest extends TestCase
 
         // then
         $this->assertNull($pack->id);
+        $this->assertCount(2, $pack->pups);
+        $this->assertSame([$pack, $pack], $pack->pups->map(fn(Pup $pup) => $pup->pack)->all());
         $this->assertSame([], $this->newRows($before));
     }
 

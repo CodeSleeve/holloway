@@ -10,8 +10,9 @@ use Illuminate\Support\Collection;
  *
  * The attributes come from the legacy pipeline exactly as before (the definition closure and the named states, both
  * called with the caller's attributes, then the caller's attributes, then the legacy expansion of Closures and
- * builders). Anything added on the engine side (for() parents, plain states) is applied on top of them, and the
- * entities of a create() are passed to the mapper's factoryInsert() in one call, as the legacy builder always did.
+ * builders). Anything added on the engine side (for() parents, plain states) is applied on top of them. Entities
+ * are filled in one factoryFill() call (relationships included), and the entities of a create() are passed to the
+ * mapper's factoryInsert() in one call, as the legacy builder always did.
  *
  * @internal
  *
@@ -47,7 +48,7 @@ final class LegacyEntityFactory extends EntityFactory
         return ($this->legacyAttributes)([]);
     }
 
-    protected function attributesFor(array $overrides, int $index, array $parents) : array
+    protected function attributesFor(array $overrides, int $index, array $parents, bool $persist) : array
     {
         $attributes = ($this->legacyAttributes)($overrides);
 
@@ -58,6 +59,14 @@ final class LegacyEntityFactory extends EntityFactory
         [$attributes] = $this->applyParents($attributes, $parents);
 
         return $attributes;
+    }
+
+    /**
+     * Legacy entities are filled in one factoryFill() call, relationships included, as they always were.
+     */
+    protected function fill(mixed $entity, array $attributes) : void
+    {
+        $this->mapper()->factoryFill($entity, $attributes);
     }
 
     protected function persist(Collection $entities) : void
