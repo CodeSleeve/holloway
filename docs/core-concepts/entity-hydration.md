@@ -130,7 +130,7 @@ class UserMapper extends Mapper
 
 ## Approach 2: Magic Accessor Pattern (Recommended for PHP 8.0-8.3)
 
-> **You implement these** — Holloway does not define `mapperFill()`, `mapValueObjects()` or `addMapp()`; you write them in your own base classes, and the code below is a starting point. `mapperFill()` is more than a pattern, though: it is the contract Holloway's [factories](../mappers/persistence.md#factory-integration) use to fill an entity (`$entity->mapperFill($attributes)`) without knowing how your entity is built. Any entity you make with a factory must implement it. How it sets your properties is up to you.
+> **You implement these** — Holloway does not define `mapperFill()`, `mapValueObjects()` or `addMapp()`; you write them in your own base classes, and the code below is a starting point. `mapperFill()` is more than a pattern, though: it is the contract Holloway's [factories](../mappers/persistence.md#factory-integration) use to fill an entity without knowing how your entity is built. They call the mapper's `factoryFill($entity, $attributes)`, which calls `$entity->mapperFill($attributes)` unless the mapper overrides it, so any entity you make with a factory must implement `mapperFill()` or have a mapper that overrides `factoryFill()`. How it sets your properties is up to you.
 
 This reusable pattern separates concerns and scales to complex entities. Used in production by a multi-tenant SaaS application:
 
