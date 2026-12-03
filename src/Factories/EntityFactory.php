@@ -460,10 +460,11 @@ abstract class EntityFactory
     }
 
     /**
-     * Resolve Closures and nested factories (a legacy FactoryBuilder counts as a factory). A nested factory under the name of a belongs-to relationship becomes
-     * the related entity and also sets the foreign key, unless the foreign key was given explicitly (then the factory
-     * isn't built at all). Under any other name it becomes the key of the entity it builds. An entity under the name
-     * of a belongs-to relationship sets the foreign key too, unless the foreign key was given explicitly.
+     * Resolve Closures and nested factories (a legacy FactoryBuilder counts as a factory). A nested factory under the
+     * name of a belongs-to relationship becomes the related entity and also sets the foreign key, unless the foreign
+     * key was given explicitly (then the factory isn't built at all). Under any other name it becomes the key of the
+     * entity it builds. An entity under the name of a belongs-to relationship sets the foreign key too, unless the
+     * foreign key was given explicitly.
      *
      * @param  array<string, mixed>  $attributes
      * @param  list<int|string>      $explicit  The attributes set after the definition: by states, for() or the caller
