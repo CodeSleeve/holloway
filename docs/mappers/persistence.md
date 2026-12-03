@@ -354,6 +354,46 @@ $post = PostFactory::new()->hasAttached('tags', 2, ['pinned' => true])->create()
 
 A state is an array or a Closure, as `state()` takes. If the related entity's mapper declares no factory, a `LogicException` names that mapper and asks you to set its `$factory` property.
 
+### Configuring Every New Factory
+
+Override `configure()` to give every new factory defaults, such as a rule of the aggregate that every entity must follow. `new()` calls it once; the copies that modifiers return don't call it again.
+
+```php
+/**
+ * @extends EntityFactory<Tenant>
+ */
+class TenantFactory extends EntityFactory
+{
+    protected string $entity = Tenant::class;
+
+    public function definition(): array
+    {
+        return ['name' => $this->faker()->company()];
+    }
+
+    // Every tenant must have a features record.
+    protected function configure(): static
+    {
+        return $this->has('features', 1, ['helpdesk_enabled' => true]);
+    }
+}
+
+$tenant = TenantFactory::new()->create();   // a tenant and its features row
+$tenant = TenantFactory::new()->make();     // a tenant and its features, in memory, with no query
+$tenants = TenantFactory::new()->count(3)->create();   // each tenant gets its own features
+```
+
+Unlike a legacy `afterCreating()` callback, the rule holds for `make()` too, and for `count()`.
+
+`for()`, `has()` and `hasAttached()` called in `configure()` are **defaults**:
+
+- A later `has()` or `hasAttached()` on the same relationship **replaces** that relationship's default children instead of adding to them: `TenantFactory::new()->has('features', 1, ['helpdesk_enabled' => false])` gives one features record, not two. Outside `configure()`, repeated calls add up as usual: `->has('pups', 2)->has('pups', 1)` gives three.
+- A later `for()` on the same relationship replaces a default parent, and so does a state or an override that sets the relationship or its foreign key (`create(['team_id' => $team->id])`). The default parent is then not built at all.
+
+`afterMaking()` and `afterCreating()` callbacks added in `configure()` run before the ones added later. The factories that a factory builds through relationship names, and nested factories (`UserFactory::new()` in a definition), are made with `new()`, so their own `configure()` runs too. A default parent is built by its own factory, so it gets that factory's defaults as well: a team built as a user's default parent also gets the default members of `TeamFactory::configure()`.
+
+Two factories can point at each other: `TenantFactory` can have `has('features')` while `FeaturesFactory` has `for('tenant')`. When the tenant builds its features, it gives them itself through their `tenant` relationship, which replaces their default tenant. But a `configure()` that always builds its own kind of entity again (a has() or for() that leads back to the same factory every time) never ends, so don't write one.
+
 ### Finding a Factory from the Mapper
 
 A mapper may declare the factory of its entities. The `factory()` helper then returns a new instance of it, and `for()`, `has()` and `hasAttached()` use it for relationships given by name:

@@ -42,17 +42,18 @@ abstract class EntityFactory
     protected array $states = [];
 
     /**
-     * The belongs-to parents given with for(): [relationship name, relationship, entity or factory].
+     * The belongs-to parents given with for(): [relationship name, relationship, entity or factory (or a Closure that
+     * returns the factory), whether it is a default given in configure()].
      *
-     * @var list<array{string, BelongsTo, object}>
+     * @var list<array{string, BelongsTo, object, bool}>
      */
     protected array $parents = [];
 
     /**
-     * The children given with has() and hasAttached(): [relationship name, relationship, factory, count (null for a
-     * single entity), pivot attributes].
+     * The children given with has() and hasAttached(): [relationship name, relationship, factory (or a Closure that
+     * returns it), count (null for a single entity), pivot attributes, whether it is a default given in configure()].
      *
-     * @var list<array{string, HasOne|HasMany|BelongsToMany, EntityFactory<*>, int|null, array<string, mixed>}>
+     * @var list<array{string, HasOne|HasMany|BelongsToMany, EntityFactory<*>|Closure(): EntityFactory<*>, int|null, array<string, mixed>, bool}>
      */
     protected array $children = [];
 
@@ -75,6 +76,11 @@ abstract class EntityFactory
 
     protected ?Faker $faker = null;
 
+    /**
+     * Whether configure() is running (only new() calls it): for(), has() and hasAttached() then add defaults.
+     */
+    protected bool $configuring = false;
+
     private static ?Faker $defaultFaker = null;
 
     final public function __construct()
@@ -83,11 +89,36 @@ abstract class EntityFactory
     }
 
     /**
-     * Create a new factory.
+     * Create a new factory, configured by configure().
      */
     public static function new() : static
     {
-        return new static();
+        $factory = new static();
+        $factory->configuring = true;
+
+        $factory = $factory->configure();
+        $factory->configuring = false;
+
+        return $factory;
+    }
+
+    /**
+     * Configure every new factory: new() calls this once, and copies made by the modifiers don't call it again.
+     * Return $this with modifiers applied, for example a rule of the aggregate that every entity must follow:
+     *
+     *     return $this->has('features', 1, ['helpdesk_enabled' => true]);
+     *
+     * for(), has() and hasAttached() called here are defaults. A later has() or hasAttached() on the same relationship
+     * replaces that relationship's default children (instead of adding to them), and a later for() on the same
+     * relationship, or a state or override that sets the relationship or its foreign key, replaces the default parent.
+     * afterMaking() and afterCreating() callbacks added here run before the ones added later.
+     *
+     * A configure() that builds its own kind of entity by default (has() or for() leading back to this factory every
+     * time) recurses without end.
+     */
+    protected function configure() : static
+    {
+        return $this;
     }
 
     /**
@@ -213,10 +244,7 @@ abstract class EntityFactory
             /** @var BelongsTo $found */
             $found = $this->namedRelationship('for', $parent, [BelongsTo::class]);
 
-            $factory = clone $this;
-            $factory->parents[] = [$parent, $found, $this->relatedFactory('for', $found, $relationshipOrState)];
-
-            return $factory;
+            return $this->withParent($parent, $found, $this->relatedFactory('for', $found, $relationshipOrState));
         }
 
         if ($relationshipOrState !== null && !is_string($relationshipOrState)) {
@@ -236,10 +264,7 @@ abstract class EntityFactory
         /** @var BelongsTo $found */
         [$name, $found] = $this->findRelationship('for', $relatedEntity, $relationshipOrState, [BelongsTo::class]);
 
-        $factory = clone $this;
-        $factory->parents[] = [$name, $found, $parent];
-
-        return $factory;
+        return $this->withParent($name, $found, $parent);
     }
 
     /**
@@ -266,10 +291,7 @@ abstract class EntityFactory
             /** @var HasOne|HasMany $found */
             $found = $this->namedRelationship('has', $factory, [HasOne::class, HasMany::class]);
 
-            $clone = clone $this;
-            $clone->children[] = [$factory, $found, $this->relatedFactory('has', $found, $state), $relationshipOrCount, []];
-
-            return $clone;
+            return $this->withChildren($factory, $found, $this->relatedFactory('has', $found, $state), $relationshipOrCount, []);
         }
 
         if (is_int($relationshipOrCount) || $state !== []) {
@@ -283,10 +305,7 @@ abstract class EntityFactory
         /** @var HasOne|HasMany $found */
         [$name, $found] = $this->findRelationship('has', $factory->getEntityClassName(), $relationshipOrCount, [HasOne::class, HasMany::class]);
 
-        $clone = clone $this;
-        $clone->children[] = [$name, $found, $factory, $count, []];
-
-        return $clone;
+        return $this->withChildren($name, $found, $factory, $count, []);
     }
 
     /**
@@ -320,10 +339,7 @@ abstract class EntityFactory
             /** @var BelongsToMany $found */
             $found = $this->namedRelationship('hasAttached', $factory, [BelongsToMany::class]);
 
-            $clone = clone $this;
-            $clone->children[] = [$factory, $found, $this->relatedFactory('hasAttached', $found, $state), $pivotOrCount, $relationshipOrPivot ?? []];
-
-            return $clone;
+            return $this->withChildren($factory, $found, $this->relatedFactory('hasAttached', $found, $state), $pivotOrCount, $relationshipOrPivot ?? []);
         }
 
         if (is_int($pivotOrCount) || is_array($relationshipOrPivot) || $state !== []) {
@@ -337,8 +353,42 @@ abstract class EntityFactory
         /** @var BelongsToMany $found */
         [$name, $found] = $this->findRelationship('hasAttached', $factory->getEntityClassName(), $relationshipOrPivot, [BelongsToMany::class]);
 
+        return $this->withChildren($name, $found, $factory, $count, $pivotOrCount ?? []);
+    }
+
+    /**
+     * Return a copy with the given for() parent. Outside configure(), it replaces a default parent of the same
+     * relationship.
+     */
+    protected function withParent(string $name, BelongsTo $relationship, object $parent) : static
+    {
+        $factory = clone $this;
+
+        if (!$this->configuring) {
+            $factory->parents = array_values(array_filter($factory->parents, fn(array $given) => !($given[3] && $given[0] === $name)));
+        }
+
+        $factory->parents[] = [$name, $relationship, $parent, $this->configuring];
+
+        return $factory;
+    }
+
+    /**
+     * Return a copy with the given has() or hasAttached() children. Outside configure(), they replace the default
+     * children of the same relationship.
+     *
+     * @param  EntityFactory<*>|Closure(): EntityFactory<*>  $factory
+     * @param  array<string, mixed>                         $pivot
+     */
+    protected function withChildren(string $name, HasOne|HasMany|BelongsToMany $relationship, EntityFactory|Closure $factory, ?int $count, array $pivot) : static
+    {
         $clone = clone $this;
-        $clone->children[] = [$name, $found, $factory, $count, $pivotOrCount ?? []];
+
+        if (!$this->configuring) {
+            $clone->children = array_values(array_filter($clone->children, fn(array $given) => !($given[5] && $given[0] === $name)));
+        }
+
+        $clone->children[] = [$name, $relationship, $factory, $count, $pivot, $this->configuring];
 
         return $clone;
     }
@@ -550,7 +600,7 @@ abstract class EntityFactory
      * in the definition is not built when a state, for() or the caller sets its foreign key.
      *
      * @param  array<string, mixed>  $overrides
-     * @param  list<array{string, BelongsTo, object}>  $parents
+     * @param  list<array{string, BelongsTo, Closure(): object, bool}>  $parents
      * @param  bool  $persist  Whether nested factories are created (true) or only made (false)
      * @return array<string, mixed>
      */
@@ -566,7 +616,7 @@ abstract class EntityFactory
             $explicit = [...$explicit, ...array_keys($stateAttributes)];
         }
 
-        [$attributes, $parentKeys] = $this->applyParents($attributes, $parents);
+        [$attributes, $parentKeys] = $this->applyParents($attributes, $parents, [...$explicit, ...array_keys($overrides)]);
 
         $attributes = array_merge($attributes, $overrides);
         $explicit = [...$explicit, ...$parentKeys, ...array_keys($overrides)];
@@ -592,17 +642,24 @@ abstract class EntityFactory
 
     /**
      * Set the relation of each for() parent, and its key when it has one. Returns the attributes and the names of the
-     * attributes that for() sets (the foreign key counts as set even when the parent has no key yet).
+     * attributes that for() sets (the foreign key counts as set even when the parent has no key yet). A default parent
+     * (from configure()) is left out, and not built at all, when its relationship or foreign key is set explicitly.
      *
      * @param  array<string, mixed>  $attributes
-     * @param  list<array{string, BelongsTo, object}>  $parents
+     * @param  list<array{string, BelongsTo, Closure(): object, bool}>  $parents
+     * @param  list<int|string>  $given  The attributes that states and the caller set
      * @return array{array<string, mixed>, list<string>}
      */
-    protected function applyParents(array $attributes, array $parents) : array
+    protected function applyParents(array $attributes, array $parents, array $given = []) : array
     {
         $explicit = [];
 
-        foreach ($parents as [$name, $relationship, $parent]) {
+        foreach ($parents as [$name, $relationship, $resolve, $default]) {
+            if ($default && array_intersect([$name, $relationship->getForeignKeyName()], $given)) {
+                continue;
+            }
+
+            $parent = $resolve();
             $attributes = static::withForeignKey($attributes, $relationship, $parent);
             $attributes[$name] = $parent;
 
@@ -709,14 +766,27 @@ abstract class EntityFactory
     }
 
     /**
-     * @return list<array{string, BelongsTo, object}>
+     * Return the for() parents of a build, each with a Closure that returns its entity. A parent factory is built the
+     * first time its entity is needed, and once per build.
+     *
+     * @return list<array{string, BelongsTo, Closure(): object, bool}>
      */
     protected function resolveParents(bool $persist) : array
     {
         return array_map(function (array $parent) use ($persist) {
-            [$name, $relationship, $entity] = $parent;
+            [$name, $relationship, $entity, $default] = $parent;
+            $resolved = null;
 
-            return [$name, $relationship, $entity instanceof self ? $this->resolveFactory($entity, $name, $persist) : $entity];
+            $resolve = function () use (&$resolved, $entity, $name, $persist) : object {
+                if ($resolved === null) {
+                    $entity = $entity instanceof Closure ? $entity() : $entity;
+                    $resolved = $entity instanceof self ? $this->resolveFactory($entity, $name, $persist) : $entity;
+                }
+
+                return $resolved;
+            };
+
+            return [$name, $relationship, $resolve, $default];
         }, $this->parents);
     }
 
@@ -739,7 +809,7 @@ abstract class EntityFactory
             $relations = [];
 
             foreach ($this->children as [$name, $relationship, $factory, $count, $pivot]) {
-                $factory = $this->withRecycled($factory);
+                $factory = $this->withRecycled($factory instanceof Closure ? $factory() : $factory);
 
                 if ($relationship instanceof BelongsToMany) {
                     $related = $factory->buildEntities($count, [], $persist);
@@ -901,13 +971,15 @@ abstract class EntityFactory
     }
 
     /**
-     * Return a new instance of the factory that the mapper of the relationship's entity declares, with the given state
-     * applied.
+     * Return a Closure that makes a new instance (through new(), so its configure() runs) of the factory that the
+     * mapper of the relationship's entity declares, with the given state applied. The factory is only made when it is
+     * needed, so factories whose configure() lead to each other (a has() and the for() back) don't make each other
+     * without end. That the mapper declares a factory is checked now.
      *
      * @param  array<string, mixed>|Closure|null  $state
-     * @return EntityFactory<object>
+     * @return Closure(): EntityFactory<*>
      */
-    protected function relatedFactory(string $method, Relationship $relationship, array|Closure|null $state) : EntityFactory
+    protected function relatedFactory(string $method, Relationship $relationship, array|Closure|null $state) : Closure
     {
         $entity = (string) $relationship->getEntityName();
         $mapper = Holloway::instance()->getMapper($entity);
@@ -920,13 +992,11 @@ abstract class EntityFactory
             );
         }
 
-        $factory = $factoryClass::new();
+        return static function () use ($factoryClass, $state) : EntityFactory {
+            $factory = $factoryClass::new();
 
-        if ($state !== null && $state !== []) {
-            $factory = $factory->state($state);
-        }
-
-        return $factory;
+            return $state === null || $state === [] ? $factory : $factory->state($state);
+        };
     }
 
     /**
