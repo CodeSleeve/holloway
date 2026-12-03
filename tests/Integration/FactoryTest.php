@@ -10,6 +10,7 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Support\Collection;
 use CodeSleeve\Holloway\{Factory, Holloway, HollowayServiceProvider};
 use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Pack, PlainPack, Pup};
+use CodeSleeve\Holloway\Tests\Fixtures\Mappers\SpyPupMapper;
 use CodeSleeve\Holloway\Tests\Helpers\CanBuildTestFixtures;
 
 class FactoryTest extends TestCase
@@ -346,6 +347,152 @@ class FactoryTest extends TestCase
 
         // when
         $this->factory()->of(Pack::class)->make();
+    }
+
+    /** @test */
+    public function it_passes_the_callers_attributes_to_the_definition()
+    {
+        // given
+        $factory = $this->factory();
+        $factory->define(Pup::class, function (Faker $faker, array $attributes) {
+            return ['pack_id' => 1, 'first_name' => 'Pup', 'last_name' => ($attributes['coat'] ?? 'none') . ' coat', 'coat' => 'brindle'];
+        });
+
+        // when
+        $pup = $factory->of(Pup::class)->make(['coat' => 'white']);
+
+        // then
+        $this->assertSame('white coat', $pup->last_name);
+        $this->assertSame('white', $pup->coat);
+    }
+
+    /** @test */
+    public function it_applies_states_given_as_a_list_or_as_arguments_in_order_and_replaces_earlier_states()
+    {
+        // given
+        $factory = $this->factory();
+        $factory->state(Pup::class, 'white', ['coat' => 'white']);
+        $factory->state(Pup::class, 'black', ['coat' => 'black']);
+        $factory->state(Pup::class, 'named', function (Faker $faker, array $attributes) {
+            return ['first_name' => 'Named ' . ($attributes['last_name'] ?? 'Pup')];
+        });
+
+        // when
+        $listed = $factory->of(Pup::class)->states(['white', 'black'])->make();
+        $arguments = $factory->of(Pup::class)->states('black', 'white', 'named')->make(['last_name' => 'Override']);
+        $builder = $factory->of(Pup::class);
+        $builder->states('white');
+        $builder->state('named');
+        $replaced = $builder->make();
+
+        // then
+        $this->assertSame('black', $listed->coat);
+        $this->assertSame(['white', 'Named Override', 'Override'], [$arguments->coat, $arguments->first_name, $arguments->last_name]);
+        $this->assertSame(['brindle', 'Named Pup'], [$replaced->coat, $replaced->first_name]);    // a state only sees the caller's attributes
+    }
+
+    /** @test */
+    public function it_throws_when_a_state_is_unknown_unless_it_only_has_callbacks()
+    {
+        // given
+        $factory = $this->factory();
+        $calls = [];
+        $factory->afterMakingState(Pup::class, 'tracked', function () use (&$calls) { $calls[] = 'tracked'; });
+
+        // when
+        $factory->of(Pup::class)->state('tracked')->make();
+
+        // then
+        $this->assertSame(['tracked'], $calls);
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Unable to locate [unknown] state for [' . Pup::class . ']');
+        $factory->of(Pup::class)->state('unknown')->make();
+    }
+
+    /** @test */
+    public function it_keeps_the_amount_and_states_it_is_given_on_the_same_builder()
+    {
+        // given
+        $this->buildFixtures();
+        $factory = $this->factory();
+        $factory->state(Pup::class, 'white', ['coat' => 'white']);
+        $builder = $factory->of(Pup::class);
+
+        // when
+        $builder->times(2);
+        $builder->state('white');
+        $pups = $builder->create();
+
+        // then
+        $this->assertCount(2, $pups);
+        $this->assertSame(['white', 'white'], $pups->map(fn(Pup $pup) => $pup->coat)->all());
+        $this->assertSame(8, Capsule::table('pups')->count());
+    }
+
+    /** @test */
+    public function it_makes_an_empty_collection_when_asked_for_no_entities()
+    {
+        // when
+        $pups = $this->factory()->of(Pup::class)->times(0)->make();
+
+        // then
+        $this->assertInstanceOf(Collection::class, $pups);
+        $this->assertCount(0, $pups);
+    }
+
+    /** @test */
+    public function it_returns_the_raw_attributes_of_a_definition()
+    {
+        // when
+        $one = $this->factory()->of(Pup::class)->raw(['coat' => 'white']);
+        $many = $this->factory()->of(Pup::class)->times(2)->raw();
+        $none = $this->factory()->of(Pup::class)->times(0)->raw();
+
+        // then
+        $this->assertSame(['pack_id' => 1, 'last_name' => 'Factory', 'coat' => 'white'], array_diff_key($one, ['first_name' => true]));
+        $this->assertCount(2, $many);
+        $this->assertSame('Factory', $many[1]['last_name']);
+        $this->assertSame([], $none);
+    }
+
+    /** @test */
+    public function it_returns_a_closure_that_creates_the_entity_when_it_is_lazy()
+    {
+        // given
+        $this->buildFixtures();
+        $lazy = $this->factory()->of(Pup::class)->lazy(['first_name' => 'Lazy']);
+        $this->assertSame(6, Capsule::table('pups')->count());
+
+        // when
+        $pup = $lazy();
+
+        // then
+        $this->assertSame('Lazy', $pup->first_name);
+        $this->assertSame(7, Capsule::table('pups')->count());
+    }
+
+    /** @test */
+    public function it_inserts_a_single_entity_or_the_whole_collection_through_factory_insert_once()
+    {
+        // given
+        $this->buildFixtures();
+        $mappers = Holloway::instance()->getMappers();
+        $spy = new SpyPupMapper;
+        $spy->defineRelations();
+        Holloway::instance()->setMappers([Pup::class => $spy] + $mappers);
+
+        try {
+            // when
+            $pup = $this->factory()->of(Pup::class)->create();
+            $pups = $this->factory()->of(Pup::class)->times(2)->create();
+        } finally {
+            Holloway::instance()->setMappers($mappers);
+        }
+
+        // then
+        $this->assertCount(2, $spy->factoryInserts);
+        $this->assertSame($pup, $spy->factoryInserts[0]);
+        $this->assertSame($pups, $spy->factoryInserts[1]);
     }
 
     /** @test */
