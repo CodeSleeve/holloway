@@ -96,6 +96,13 @@ abstract class Mapper
     protected static array $globalScopes = [];
 
     /**
+     * The class-based test factory for this mapper's entities, which the factory() helper uses when it is set.
+     *
+     * @var class-string<Factories\EntityFactory<TEntity>>|null
+     */
+    protected ?string $factory = null;
+
+    /**
      * Create a new mapper intance.
      */
     public function __construct()
@@ -950,6 +957,16 @@ abstract class Mapper
     public function getRelationships() : array
     {
         return $this->relationships;
+    }
+
+    /**
+     * Get the class-based test factory for this mapper's entities, if one is set.
+     *
+     * @return class-string<Factories\EntityFactory<TEntity>>|null
+     */
+    public function getFactory() : ?string
+    {
+        return $this->factory;
     }
 
     /**
