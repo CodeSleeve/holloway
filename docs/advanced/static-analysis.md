@@ -64,6 +64,22 @@ On mappers that use the `SoftDeletes` trait, `withTrashed()`, `withoutTrashed()`
 
 This works because query builders returned from a concrete mapper carry the mapper's class as a second type, `Builder<User, UserMapper>`.
 
+## Factories
+
+Class-based factories are generic in their entity (`@extends EntityFactory<Post>`), so their results are typed without any help from the extension, and each method has one return type:
+
+```php
+PostFactory::new()->make();                        // Post
+PostFactory::new()->published()->create();         // Post
+PostFactory::new()->count(3);                      // CountedFactory<Post, PostFactory>
+PostFactory::new()->count(3)->create();            // Collection<int, Post>
+PostFactory::new()->count(3)->published();         // CountedFactory<Post, PostFactory>
+```
+
+A `CountedFactory` forwards the state methods of its factory (`published()` above) through `__call()`. The extension resolves them from the factory class, checks their arguments against the state method's own signature, and keeps the result a `CountedFactory`. Only public methods that the factory class declares and that return a factory are forwarded.
+
+The relationship names given to `for('author')`, `has('posts')` and `hasAttached('tags')` are not checked: which mapper an entity uses is decided when mappers are registered at runtime, and relationships are declared by running `defineRelations()`, so PHPStan can't see them.
+
 ## Higher rule levels
 
 Nothing needs to be added to your mappers at any level. `Mapper` and `Builder` declare their entity type with a default (`@template TEntity = mixed`), so referring to them without a type, such as `class PupMapper extends Mapper` or a `Builder $query` parameter in a scope, doesn't raise `missingType.generics`. You can still write `@extends Mapper<Pup>` to give a mapper an explicit entity type.

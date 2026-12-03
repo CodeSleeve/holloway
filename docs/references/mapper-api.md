@@ -18,6 +18,10 @@ A concise summary of the methods you'll call most often when working with Hollow
 | `store($entity)` | Persist an entity (or iterable of entities). | INSERT if identifier is empty, UPDATE otherwise; wraps collections in a transaction. |
 | `remove($entity)` | Delete an entity (or iterable). | Respects soft deletes if the mapper uses `SoftDeletes`. |
 | `instantiateEntity(array $attributes)` | Create an empty entity instance. | Overridable if you need custom factories. |
+| `factoryFill($entity, array $attributes)` | Fill an entity that a test factory instantiated. | Calls `$entity->mapperFill($attributes)` by default. See [Factory Integration](../mappers/persistence.md#factory-integration). |
+| `factoryFillRelation($entity, string $relationship, $related)` | Set one relationship of an entity that a class-based test factory builds. | Calls `factoryFill($entity, [$relationship => $related])` by default. See [Custom Relationship Fill](../mappers/persistence.md#custom-relationship-fill). |
+| `factoryInsert($entity)` | Store an entity (or a collection) that a test factory creates. | Calls `store()` by default. See [Custom Factory Insert](../mappers/persistence.md#custom-factory-insert). |
+| `getFactory()` | The class-based factory the mapper declares in its `$factory` property, or `null`. | Used by `factory()` and by `has('name')`, `for('name')` and `hasAttached('name')`. |
 | `hydrate(stdClass $record, Collection $relations)` | Convert a DB record to an entity. | Implemented by your mapper subclass. |
 | `dehydrate($entity)` | Convert an entity to an array of database attributes. | Implemented by your mapper subclass. |
 | `flushEntityCache()` | Clear the mapper’s entity cache (the stored attributes of loaded rows). | Useful in long-running processes or tests. |

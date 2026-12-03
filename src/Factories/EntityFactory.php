@@ -194,7 +194,7 @@ abstract class EntityFactory
 
     /**
      * Set the belongs-to parent of the entities: its key and the relationship. An entity is used as it is; a factory
-     * is built (and stored, because its key is needed) once per build and shared by every entity of the build.
+     * is built once per build (made by make(), created by create()) and shared by every entity of the build.
      *
      * Give the name of a belongs-to relationship instead to use the factory that the related entity's mapper declares
      * (its $factory property), optionally with a state for it: for('pack') or for('pack', ['name' => 'Wolves']).
@@ -243,8 +243,8 @@ abstract class EntityFactory
     }
 
     /**
-     * Create children through a has-one or has-many relationship after each entity is created. The children get the
-     * entity's key and the entity's relation is filled with them. Only create() builds children.
+     * Build children through a has-one or has-many relationship for each entity (after it is stored, by create()).
+     * The children get the entity's key (when it has one) and the entity's relation is filled with them.
      *
      * Give the name of the relationship instead of a factory to use the factory that the related entity's mapper
      * declares (its $factory property): has('pups') makes one child, has('pups', 3) makes three, and
@@ -290,8 +290,8 @@ abstract class EntityFactory
     }
 
     /**
-     * Create related entities through a belongs-to-many relationship after each entity is created, and insert a pivot
-     * row (with the given extra pivot attributes) for each of them. Only create() builds them.
+     * Build related entities through a belongs-to-many relationship for each entity and fill the entity's relation
+     * with them. create() also inserts a pivot row (with the given extra pivot attributes) for each of them.
      *
      * Give the name of the relationship instead of a factory to use the factory that the related entity's mapper
      * declares (its $factory property): hasAttached('tags'), hasAttached('tags', 2, ['pinned' => true]) or
