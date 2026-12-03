@@ -11,7 +11,7 @@ use CodeSleeve\Holloway\Factories\CountedFactory;
 use CodeSleeve\Holloway\Exceptions\UknownRelationshipException;
 use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Collar, Company, Pack, Pup, PupFood};
 use CodeSleeve\Holloway\Tests\Fixtures\Factories\{CollarFactory, PackFactory, PupFactory, PupFoodFactory};
-use CodeSleeve\Holloway\Tests\Fixtures\Mappers\{PupFoodWithPupsMapper, SpyPupMapper};
+use CodeSleeve\Holloway\Tests\Fixtures\Mappers\{PackMapper, PupFoodWithPupsMapper, SpyPupMapper, StoreSpyPackMapper};
 use CodeSleeve\Holloway\Tests\Helpers\CanBuildTestFixtures;
 
 class EntityFactoryTest extends TestCase
@@ -642,6 +642,47 @@ class EntityFactoryTest extends TestCase
 
         // then
         $this->assertSame($pups->all(), $spy->factoryInserts);
+    }
+
+    /** @test */
+    public function it_stores_the_entities_of_a_build_in_one_call_when_the_mapper_does_not_override_factory_insert_or_store()
+    {
+        // given
+        $this->buildFixtures();
+        $mappers = Holloway::instance()->getMappers();
+        $spy = new StoreSpyPackMapper;
+        $storeOverride = new class extends PackMapper {
+            public array $stored = [];
+
+            public function store($entity) : bool
+            {
+                $this->stored[] = $entity;
+
+                return parent::store($entity);
+            }
+        };
+        $created = [];
+        $spy->registerPersistenceEvent('created', function (Pack $pack) use (&$created) { $created[] = $pack->id; });
+
+        try {
+            // when
+            Holloway::instance()->setMappers([Pack::class => $spy] + $mappers);
+            $spy->defineRelations();
+            $packs = PackFactory::new()->count(3)->afterCreating(fn(Pack $pack) => $this->assertNotNull($pack->id))->create();
+            $one = PackFactory::new()->create();
+            $createdBySpy = $created;
+
+            Holloway::instance()->setMappers([Pack::class => $storeOverride] + $mappers);
+            $storeOverride->defineRelations();
+            $separately = PackFactory::new()->count(2)->create();
+        } finally {
+            Holloway::instance()->setMappers($mappers);
+        }
+
+        // then
+        $this->assertSame([$packs->all()], array_map(fn($stored) => $stored->all(), $spy->storedCollections));
+        $this->assertSame([...$packs->pluck('id')->all(), $one->id], $createdBySpy);
+        $this->assertSame($separately->all(), $storeOverride->stored);
     }
 
     /** @test */

@@ -505,7 +505,10 @@ abstract class EntityFactory
     }
 
     /**
-     * Store the entities that were made. Each entity is passed to the mapper's factoryInsert() on its own.
+     * Store the entities that were made. When the mapper uses Holloway's own factoryInsert() and store(), the entities
+     * of the build are passed to factoryInsert() in one call, so store() saves them in one transaction (each entity is
+     * still stored on its own, with its persistence events, and gets its key). A mapper that overrides factoryInsert()
+     * or store() gets each entity on its own, as it always has.
      *
      * @param  Collection<int, TEntity>  $entities
      * @param  int|null                  $count  The count of the build; null for a single entity
@@ -514,9 +517,31 @@ abstract class EntityFactory
     {
         $mapper = $this->mapper();
 
+        if ($entities->count() > 1 && static::storesCollections($mapper)) {
+            $mapper->factoryInsert($entities);
+
+            return;
+        }
+
         foreach ($entities as $entity) {
             $mapper->factoryInsert($entity);
         }
+    }
+
+    /**
+     * Whether the mapper stores with Mapper's own factoryInsert() and store(), which take a collection of entities.
+     *
+     * @param  Mapper<mixed>  $mapper
+     */
+    protected static function storesCollections(Mapper $mapper) : bool
+    {
+        foreach (['factoryInsert', 'store'] as $method) {
+            if ((new ReflectionMethod($mapper, $method))->getDeclaringClass()->getName() !== Mapper::class) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
