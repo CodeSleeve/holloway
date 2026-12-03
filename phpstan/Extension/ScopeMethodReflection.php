@@ -17,10 +17,12 @@ use PHPStan\Type\Type;
 
 /**
  * A method that exists at runtime but not in the source: a local scope called without its
- * "scope" prefix (scopeActive($query, ...) is called as active(...)), or a soft-delete macro.
+ * "scope" prefix (scopeActive($query, ...) is called as active(...)), a soft-delete macro, or
+ * a factory state method that a CountedFactory forwards.
  *
  * Scopes reuse the parameters of the real scopeXxx() method minus the leading $query; macros
- * take no parameters. Both return a Builder.
+ * take no parameters; forwarded methods keep all their parameters. Scopes and macros return
+ * a Builder, forwarded state methods a CountedFactory.
  */
 final class ScopeMethodReflection implements ExtendedMethodReflection
 {
@@ -31,6 +33,7 @@ final class ScopeMethodReflection implements ExtendedMethodReflection
         private readonly string $name,
         ?ExtendedMethodReflection $scopeMethod,
         Type $returnType,
+        int $droppedParameters = 1,
     ) {
         if ($scopeMethod === null) {
             $this->variant = new ExtendedFunctionVariant(
@@ -51,7 +54,7 @@ final class ScopeMethodReflection implements ExtendedMethodReflection
         $this->variant = new ExtendedFunctionVariant(
             $original->getTemplateTypeMap(),
             $original->getResolvedTemplateTypeMap(),
-            array_slice($original->getParameters(), 1),   // drop the leading $query
+            array_slice($original->getParameters(), $droppedParameters),   // a scope drops the leading $query
             $original->isVariadic(),
             $returnType,
             $returnType,

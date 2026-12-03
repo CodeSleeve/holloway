@@ -31,14 +31,13 @@ final class LegacyEntityFactory extends EntityFactory
      * @param  Closure(object): void                                $afterMaking    Calls the legacy afterMaking callbacks
      * @param  Closure(object): void                                $afterCreating  Calls the legacy afterCreating callbacks
      */
-    public static function fromLegacy(string $entity, Closure $attributes, Closure $afterMaking, Closure $afterCreating, ?int $count) : self
+    public static function fromLegacy(string $entity, Closure $attributes, Closure $afterMaking, Closure $afterCreating) : self
     {
         $factory = new self();
         $factory->entity = $entity;
         $factory->legacyAttributes = $attributes;
         $factory->afterMaking = [$afterMaking];
         $factory->afterCreating = [$afterCreating];
-        $factory->count = $count;
 
         return $factory;
     }
@@ -69,8 +68,8 @@ final class LegacyEntityFactory extends EntityFactory
         $this->mapper()->factoryFill($entity, $attributes);
     }
 
-    protected function persist(Collection $entities) : void
+    protected function persist(Collection $entities, ?int $count) : void
     {
-        $this->mapper()->factoryInsert($this->count === null ? $entities->first() : $entities);
+        $this->mapper()->factoryInsert($count === null ? $entities->first() : $entities);
     }
 }

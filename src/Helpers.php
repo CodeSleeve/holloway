@@ -3,19 +3,19 @@
 namespace CodeSleeve\Holloway;
 
 use Illuminate\Container\Container;
-use CodeSleeve\Holloway\Factories\EntityFactory;
+use CodeSleeve\Holloway\Factories\{CountedFactory, EntityFactory};
 
 /**
  * Return a factory for the given entity class: factory(Class), factory(Class, amount), factory(Class, name) or
  * factory(Class, name, amount).
  *
  * When the entity's mapper declares a class-based factory (its $factory property), a new instance of that factory is
- * returned (with count() set to the amount, if one is given). Otherwise a legacy builder is returned for the definition
+ * returned (or, when an amount is given, its count() with the amount, whose make() and create() return a Collection). Otherwise a legacy builder is returned for the definition
  * registered with the CodeSleeve\Holloway\Factory that is bound in the container.
  *
  * @param  class-string  $class
  * @param  mixed         ...$arguments
- * @return EntityFactory<object>|FactoryBuilder
+ * @return EntityFactory<*>|CountedFactory<*, *>|FactoryBuilder
  */
 function factory(string $class, ...$arguments)
 {
@@ -26,7 +26,7 @@ function factory(string $class, ...$arguments)
     $factoryClass = $holloway->hasMapperFor($class) ? $holloway->getMapper($class)->getFactory() : null;
 
     if ($factoryClass !== null) {
-        return $factoryClass::new()->times($amount);
+        return $amount === null ? $factoryClass::new() : $factoryClass::new()->count($amount);
     }
 
     $builder = Container::getInstance()->make(Factory::class)->of($class);

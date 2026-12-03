@@ -2,10 +2,12 @@
 
 namespace CodeSleeve\Holloway\Tests\Integration;
 
+use BadMethodCallException;
 use InvalidArgumentException;
 use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Support\Collection;
 use CodeSleeve\Holloway\Holloway;
+use CodeSleeve\Holloway\Factories\CountedFactory;
 use CodeSleeve\Holloway\Exceptions\UknownRelationshipException;
 use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Collar, Company, Pack, Pup, PupFood};
 use CodeSleeve\Holloway\Tests\Fixtures\Factories\{CollarFactory, PackFactory, PupFactory, PupFoodFactory};
@@ -252,6 +254,75 @@ class EntityFactoryTest extends TestCase
         $this->assertInstanceOf(Collection::class, $none);
         $this->assertCount(0, $none);
         $this->assertSame(['packs' => 3, 'pups' => 3], $this->newRows($before));
+    }
+
+    /** @test */
+    public function a_counted_factory_keeps_its_count_through_every_modifier_and_state_method()
+    {
+        // given
+        $this->buildFixtures();
+        $pack = Holloway::instance()->getMapper(Pack::class)->find(1);
+        $made = [];
+
+        // when
+        $counted = PupFactory::new()->count(2)
+            ->white()
+            ->state(['first_name' => 'Counted'])
+            ->states('white')
+            ->sequence(['last_name' => 'A'], ['last_name' => 'B'])
+            ->for($pack)
+            ->has(CollarFactory::new(), 'collar')
+            ->hasAttached(PupFoodFactory::new())
+            ->recycle($pack)
+            ->afterMaking(function (Pup $pup) use (&$made) { $made[] = $pup; })
+            ->afterCreating(fn() => null);
+        $pups = $counted->create();
+        $three = $counted->count(3)->make();
+
+        // then
+        $this->assertInstanceOf(CountedFactory::class, $counted);
+        $this->assertSame(2, $counted->getCount());
+        $this->assertInstanceOf(PupFactory::class, $counted->getFactory());
+        $this->assertInstanceOf(Collection::class, $pups);
+        $this->assertSame([['Counted', 'A', 'white', 1], ['Counted', 'B', 'white', 1]], $pups->map(fn(Pup $pup) => [$pup->first_name, $pup->last_name, $pup->coat, $pup->pack_id])->all());
+        $this->assertContainsOnlyInstancesOf(Collar::class, $pups->map(fn(Pup $pup) => $pup->collar));
+        $this->assertCount(3, $three);
+        $this->assertCount(5, $made);
+    }
+
+    /** @test */
+    public function make_returns_one_entity_and_a_count_of_one_or_none_returns_a_collection()
+    {
+        // given
+        $factory = PupFactory::new()->recycle($this->packWithKey());
+
+        // then
+        $this->assertInstanceOf(Pup::class, $factory->make());
+        $this->assertInstanceOf(Collection::class, $factory->count(1)->make());
+        $this->assertCount(1, $factory->count(1)->make());
+        $this->assertCount(0, $factory->count(0)->make());
+        $this->assertCount(2, $factory->count(2)->raw());
+        $this->assertSame('brindle', $factory->raw()['coat']);
+        $this->assertFalse(method_exists($factory, 'times'));
+    }
+
+    /** @test */
+    public function a_counted_factory_only_forwards_the_state_methods_of_its_factory()
+    {
+        $this->assertThrows(fn() => PupFactory::new()->count(2)->unknown(), BadMethodCallException::class, 'is not a public method of ' . PupFactory::class);
+        $this->assertThrows(fn() => PupFactory::new()->count(2)->definition(), BadMethodCallException::class, "doesn't return a factory");
+        $this->assertThrows(fn() => PupFactory::new()->count(2)->faker(), BadMethodCallException::class, 'is not a public method of ' . PupFactory::class);
+    }
+
+    /** @test */
+    public function a_parent_or_a_nested_factory_cannot_have_a_count()
+    {
+        $this->assertThrows(fn() => PupFactory::new()->make(['pack' => PackFactory::new()->count(2)]), InvalidArgumentException::class, 'the factory for [pack] has a count');
+        $this->assertThrows(
+            fn() => PupFactory::new()->for((new \CodeSleeve\Holloway\Factory(\Faker\Factory::create(), Holloway::instance()))->define(Pack::class, fn() => ['name' => 'Legacy'])->of(Pack::class)->times(2)),
+            InvalidArgumentException::class,
+            'the parent factory has a count'
+        );
     }
 
     /** @test */

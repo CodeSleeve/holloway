@@ -19,6 +19,9 @@
 #   and the soft-delete macros (withTrashed() and friends) on a concrete mapper
 #   and on the Builder<Entity, Mapper> it returns.
 #
+#   CountedFactoryMethodsExtension resolves the state methods that a counted factory
+#   (PupFactory::new()->count(3)) forwards to its factory, and keeps the result plural.
+#
 #   GetMapperReturnTypeExtension makes Holloway::getMapper(Pup::class) return
 #   Mapper<Pup> so the type chain holds when going through the registry.
 #
@@ -43,5 +46,10 @@ services:
 
     -
         class: CodeSleeve\Holloway\PhpStan\Extension\ScopeMethodsExtension
+        tags:
+            - phpstan.broker.methodsClassReflectionExtension
+
+    -
+        class: CodeSleeve\Holloway\PhpStan\Extension\CountedFactoryMethodsExtension
         tags:
             - phpstan.broker.methodsClassReflectionExtension

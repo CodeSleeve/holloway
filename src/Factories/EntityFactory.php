@@ -19,7 +19,11 @@ use CodeSleeve\Holloway\Relationships\{BelongsTo, BelongsToMany, HasMany, HasOne
  *
  * Every modifier returns a changed copy, so a factory can be shared and built on without being changed. Entities are
  * built through the entity's mapper: instantiateEntity() makes an empty entity (no constructor call), factoryFill()
- * fills it with the resolved attributes and factoryInsert() stores it. The factory never touches the entity itself.
+ * fills it with the resolved attributes, factoryFillRelation() sets each of its relationships and factoryInsert()
+ * stores it. The factory never touches the entity itself.
+ *
+ * make() and create() return a single entity. count() returns a CountedFactory, whose make() and create() return a
+ * Collection.
  *
  * @template TEntity = mixed
  */
@@ -31,11 +35,6 @@ abstract class EntityFactory
      * @var class-string<TEntity>
      */
     protected string $entity;
-
-    /**
-     * The number of entities to build; null builds a single entity instead of a collection.
-     */
-    protected ?int $count = null;
 
     /**
      * @var list<array<string, mixed>|Closure|Sequence>
@@ -50,9 +49,10 @@ abstract class EntityFactory
     protected array $parents = [];
 
     /**
-     * The children given with has() and hasAttached(): [relationship name, relationship, factory, pivot attributes].
+     * The children given with has() and hasAttached(): [relationship name, relationship, factory, count (null for a
+     * single entity), pivot attributes].
      *
-     * @var list<array{string, HasOne|HasMany|BelongsToMany, EntityFactory<object>, array<string, mixed>}>
+     * @var list<array{string, HasOne|HasMany|BelongsToMany, EntityFactory<*>, int|null, array<string, mixed>}>
      */
     protected array $children = [];
 
@@ -182,25 +182,14 @@ abstract class EntityFactory
     }
 
     /**
-     * Build the given number of entities (as a collection) instead of a single entity.
+     * Return a factory that builds the given number of entities: its make() and create() return a Collection. It
+     * takes all the modifiers of this factory, and its state methods, and keeps the count.
+     *
+     * @return CountedFactory<TEntity, static>
      */
-    public function count(int $count) : static
+    public function count(int $count) : CountedFactory
     {
-        $factory = clone $this;
-        $factory->count = $count;
-
-        return $factory;
-    }
-
-    /**
-     * An alias of count() for code written for the legacy API; null builds a single entity.
-     */
-    public function times(?int $count) : static
-    {
-        $factory = clone $this;
-        $factory->count = $count;
-
-        return $factory;
+        return new CountedFactory($this, $count);
     }
 
     /**
@@ -237,6 +226,11 @@ abstract class EntityFactory
         }
 
         $parent = $parent instanceof FactoryBuilder ? $parent->toEntityFactory() : $parent;
+
+        if ($parent instanceof CountedFactory) {
+            throw new InvalidArgumentException(static::class . '::for(): the parent factory has a count; a parent must be a single entity.');
+        }
+
         $relatedEntity = $parent instanceof self ? $parent->getEntityClassName() : get_class($parent);
 
         /** @var BelongsTo $found */
@@ -256,12 +250,13 @@ abstract class EntityFactory
      * declares (its $factory property): has('pups') makes one child, has('pups', 3) makes three, and
      * has('pups', 3, ['coat' => 'white']) applies a state (an array or a Closure) to them.
      *
-     * @param  EntityFactory<object>|FactoryBuilder|string  $factory              A factory, or a relationship name
+     * @param  EntityFactory<*>|CountedFactory<*, *>|FactoryBuilder|string  $factory  A factory (with a count for many
+     *                                                                                   children), or a relationship name
      * @param  string|int|null                              $relationshipOrCount  With a factory: the relationship name (found from the factory's
      *                                                                            entity if not given). With a relationship name: the number of children.
      * @param  array<string, mixed>|Closure                 $state                With a relationship name: a state for the children's factory
      */
-    public function has(EntityFactory|FactoryBuilder|string $factory, string|int|null $relationshipOrCount = null, array|Closure $state = []) : static
+    public function has(EntityFactory|CountedFactory|FactoryBuilder|string $factory, string|int|null $relationshipOrCount = null, array|Closure $state = []) : static
     {
         if (is_string($factory)) {
             if (is_string($relationshipOrCount)) {
@@ -272,7 +267,7 @@ abstract class EntityFactory
             $found = $this->namedRelationship('has', $factory, [HasOne::class, HasMany::class]);
 
             $clone = clone $this;
-            $clone->children[] = [$factory, $found, $this->relatedFactory('has', $found, $state, $relationshipOrCount), []];
+            $clone->children[] = [$factory, $found, $this->relatedFactory('has', $found, $state), $relationshipOrCount, []];
 
             return $clone;
         }
@@ -283,13 +278,13 @@ abstract class EntityFactory
             );
         }
 
-        $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
+        [$factory, $count] = static::uncounted($factory);
 
         /** @var HasOne|HasMany $found */
         [$name, $found] = $this->findRelationship('has', $factory->getEntityClassName(), $relationshipOrCount, [HasOne::class, HasMany::class]);
 
         $clone = clone $this;
-        $clone->children[] = [$name, $found, $factory, []];
+        $clone->children[] = [$name, $found, $factory, $count, []];
 
         return $clone;
     }
@@ -302,14 +297,15 @@ abstract class EntityFactory
      * declares (its $factory property): hasAttached('tags'), hasAttached('tags', 2, ['pinned' => true]) or
      * hasAttached('tags', 2, [], ['name' => 'php']) (with a state, an array or a Closure, for the related entities).
      *
-     * @param  EntityFactory<object>|FactoryBuilder|string  $factory         A factory, or a relationship name
+     * @param  EntityFactory<*>|CountedFactory<*, *>|FactoryBuilder|string  $factory  A factory (with a count for many
+     *                                                                                   related entities), or a relationship name
      * @param  array<string, mixed>|int|null                $pivotOrCount    With a factory: the pivot attributes. With a relationship name: the number of related entities.
      * @param  string|array<string, mixed>|null             $relationshipOrPivot  With a factory: the relationship name (found from the factory's entity if not
      *                                                                       given). With a relationship name: the pivot attributes.
      * @param  array<string, mixed>|Closure                 $state           With a relationship name: a state for the related entities' factory
      */
     public function hasAttached(
-        EntityFactory|FactoryBuilder|string $factory,
+        EntityFactory|CountedFactory|FactoryBuilder|string $factory,
         array|int|null $pivotOrCount = null,
         string|array|null $relationshipOrPivot = null,
         array|Closure $state = []
@@ -325,7 +321,7 @@ abstract class EntityFactory
             $found = $this->namedRelationship('hasAttached', $factory, [BelongsToMany::class]);
 
             $clone = clone $this;
-            $clone->children[] = [$factory, $found, $this->relatedFactory('hasAttached', $found, $state, $pivotOrCount), $relationshipOrPivot ?? []];
+            $clone->children[] = [$factory, $found, $this->relatedFactory('hasAttached', $found, $state), $pivotOrCount, $relationshipOrPivot ?? []];
 
             return $clone;
         }
@@ -336,13 +332,13 @@ abstract class EntityFactory
             );
         }
 
-        $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
+        [$factory, $count] = static::uncounted($factory);
 
         /** @var BelongsToMany $found */
         [$name, $found] = $this->findRelationship('hasAttached', $factory->getEntityClassName(), $relationshipOrPivot, [BelongsToMany::class]);
 
         $clone = clone $this;
-        $clone->children[] = [$name, $found, $factory, $pivotOrCount ?? []];
+        $clone->children[] = [$name, $found, $factory, $count, $pivotOrCount ?? []];
 
         return $clone;
     }
@@ -391,60 +387,82 @@ abstract class EntityFactory
     // =======================================================================//
 
     /**
-     * Return the resolved attributes of the entity, or a list of them when a count is set. Nested factories and
-     * for() factories are created (stored), because their keys are needed.
+     * Return the resolved attributes of the entity. Nested factories and for() factories are created (stored),
+     * because their keys are needed.
      *
      * @param  array<string, mixed>  $overrides
-     * @return array<string, mixed>|list<array<string, mixed>>
+     * @return array<string, mixed>
      */
     public function raw(array $overrides = []) : array
     {
-        $parents = $this->amount() > 0 ? $this->resolveParents(true) : [];
-        $attributes = [];
-
-        for ($index = 0; $index < $this->amount(); $index++) {
-            $attributes[] = $this->attributesFor($overrides, $index, $parents, true);
-        }
-
-        return $this->count === null ? $attributes[0] : $attributes;
+        return $this->rawAttributes(null, $overrides)[0];
     }
 
     /**
-     * Make the entity (or a collection of them) without touching the database. Its for() parents, nested factories,
-     * has() children and hasAttached() entities are made too, and linked to it by object. A foreign key is only set
-     * when the parent already has a key (an existing or recycled entity).
+     * Make the entity without touching the database. Its for() parents, nested factories, has() children and
+     * hasAttached() entities are made too, and linked to it by object. A foreign key is only set when the parent
+     * already has a key (an existing or recycled entity).
      *
      * @param  array<string, mixed>  $overrides
-     * @return TEntity|Collection<int, TEntity>
+     * @return TEntity
      */
     public function make(array $overrides = []) : mixed
     {
-        return $this->result($this->build($overrides, false));
+        return $this->buildEntities(null, $overrides, false)->first();
     }
 
     /**
-     * Make the entity (or a collection of them) and store it through the mapper's factoryInsert(). Its for() parents
-     * and nested factories are created first; its has() and hasAttached() children are created after it.
+     * Make the entity and store it through the mapper's factoryInsert(). Its for() parents and nested factories are
+     * created first; its has() and hasAttached() children are created after it.
      *
      * @param  array<string, mixed>  $overrides
-     * @return TEntity|Collection<int, TEntity>
+     * @return TEntity
      */
     public function create(array $overrides = []) : mixed
     {
-        return $this->result($this->build($overrides, true));
+        return $this->buildEntities(null, $overrides, true)->first();
     }
 
     /**
+     * Return the resolved attributes of each entity of a build. CountedFactory::raw() and raw() call this.
+     *
+     * @internal
+     *
+     * @param  int|null              $count  The number of entities; null for a single entity
+     * @param  array<string, mixed>  $overrides
+     * @return list<array<string, mixed>>
+     */
+    public function rawAttributes(?int $count, array $overrides) : array
+    {
+        $amount = $count === null ? 1 : max(0, $count);
+        $parents = $amount > 0 ? $this->resolveParents(true) : [];
+        $attributes = [];
+
+        for ($index = 0; $index < $amount; $index++) {
+            $attributes[] = $this->attributesFor($overrides, $index, $parents, true);
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * Build the entities: make them, and when $persist is true store them too. CountedFactory::make() and create()
+     * (and make() and create()) call this.
+     *
+     * @internal
+     *
+     * @param  int|null              $count  The number of entities; null for a single entity
      * @param  array<string, mixed>  $overrides
      * @return Collection<int, TEntity>
      */
-    protected function build(array $overrides, bool $persist) : Collection
+    public function buildEntities(?int $count, array $overrides, bool $persist) : Collection
     {
+        $amount = $count === null ? 1 : max(0, $count);
         $mapper = $this->mapper();
-        $parents = $this->amount() > 0 ? $this->resolveParents($persist) : [];
+        $parents = $amount > 0 ? $this->resolveParents($persist) : [];
         $entities = new Collection();
 
-        for ($index = 0; $index < $this->amount(); $index++) {
+        for ($index = 0; $index < $amount; $index++) {
             $attributes = $this->attributesFor($overrides, $index, $parents, $persist);
             $entity = $mapper->instantiateEntity($attributes);
             $this->fill($entity, $attributes);
@@ -455,7 +473,7 @@ abstract class EntityFactory
         $this->callAfter($this->afterMaking, $entities);
 
         if ($persist) {
-            $this->persist($entities);
+            $this->persist($entities, $count);
         }
 
         $this->buildChildren($entities, $persist);
@@ -490,8 +508,9 @@ abstract class EntityFactory
      * Store the entities that were made. Each entity is passed to the mapper's factoryInsert() on its own.
      *
      * @param  Collection<int, TEntity>  $entities
+     * @param  int|null                  $count  The count of the build; null for a single entity
      */
-    protected function persist(Collection $entities) : void
+    protected function persist(Collection $entities, ?int $count) : void
     {
         $mapper = $this->mapper();
 
@@ -599,6 +618,12 @@ abstract class EntityFactory
                 $value = $value->toEntityFactory();
             }
 
+            if ($value instanceof CountedFactory) {
+                throw new InvalidArgumentException(
+                    static::class . ": the factory for [$key] has a count; a related factory must make a single entity."
+                );
+            }
+
             $relationship = $mapper->hasRelationship((string) $key) ? $mapper->getRelationship((string) $key) : null;
             $relationship = $relationship instanceof BelongsTo ? $relationship : null;
             $keyIsExplicit = $relationship && in_array($relationship->getForeignKeyName(), $explicit, true);
@@ -643,7 +668,7 @@ abstract class EntityFactory
     /**
      * Return a recycled entity of the factory's class, or else create (or make) one with the factory.
      *
-     * @param  EntityFactory<object>  $factory
+     * @param  EntityFactory<*>  $factory
      */
     protected function resolveFactory(EntityFactory $factory, string $attribute, bool $persist) : object
     {
@@ -654,15 +679,8 @@ abstract class EntityFactory
         }
 
         $factory = $this->withRecycled($factory);
-        $entity = $persist ? $factory->create() : $factory->make();
 
-        if ($entity instanceof Collection) {
-            throw new InvalidArgumentException(
-                static::class . ": the factory for [$attribute] makes a collection; a related factory must make a single entity."
-            );
-        }
-
-        return $entity;
+        return $persist ? $factory->create() : $factory->make();
     }
 
     /**
@@ -695,11 +713,11 @@ abstract class EntityFactory
         foreach ($entities as $entity) {
             $relations = [];
 
-            foreach ($this->children as [$name, $relationship, $factory, $pivot]) {
+            foreach ($this->children as [$name, $relationship, $factory, $count, $pivot]) {
                 $factory = $this->withRecycled($factory);
 
                 if ($relationship instanceof BelongsToMany) {
-                    $related = $this->collect($persist ? $factory->create() : $factory->make());
+                    $related = $factory->buildEntities($count, [], $persist);
 
                     if ($persist) {
                         $this->attach($entity, $relationship, $related, $pivot);
@@ -716,7 +734,7 @@ abstract class EntityFactory
                         $factory = $factory->state([$relationship->getForeignKeyName() => $key]);
                     }
 
-                    $related = $this->collect($persist ? $factory->create() : $factory->make());
+                    $related = $factory->buildEntities($count, [], $persist);
                 }
 
                 $relations[$name] = ($relations[$name] ?? new Collection())->concat($related);
@@ -751,7 +769,7 @@ abstract class EntityFactory
      * Fill the belongs-to-many relationship of each related entity that leads back to the entity through the same
      * pivot table (if its mapper has exactly one) with the entity.
      *
-     * @param  EntityFactory<object>    $factory
+     * @param  EntityFactory<*>         $factory
      * @param  Collection<int, object>  $related
      */
     protected function fillInverseOfAttached(object $entity, BelongsToMany $relationship, EntityFactory $factory, Collection $related) : void
@@ -815,7 +833,7 @@ abstract class EntityFactory
      * Return the name of the belongs-to relationship on the child's mapper that leads back to this entity through the
      * same foreign key, if there is exactly one.
      *
-     * @param  EntityFactory<object>  $factory
+     * @param  EntityFactory<*>  $factory
      */
     protected function inverseOf(HasOne|HasMany $relationship, EntityFactory $factory) : ?string
     {
@@ -859,12 +877,12 @@ abstract class EntityFactory
 
     /**
      * Return a new instance of the factory that the mapper of the relationship's entity declares, with the given state
-     * and count applied.
+     * applied.
      *
      * @param  array<string, mixed>|Closure|null  $state
      * @return EntityFactory<object>
      */
-    protected function relatedFactory(string $method, Relationship $relationship, array|Closure|null $state, ?int $count = null) : EntityFactory
+    protected function relatedFactory(string $method, Relationship $relationship, array|Closure|null $state) : EntityFactory
     {
         $entity = (string) $relationship->getEntityName();
         $mapper = Holloway::instance()->getMapper($entity);
@@ -883,7 +901,20 @@ abstract class EntityFactory
             $factory = $factory->state($state);
         }
 
-        return $count === null ? $factory : $factory->count($count);
+        return $factory;
+    }
+
+    /**
+     * Split a factory given to has() or hasAttached() into the factory of one entity and its count (null for one).
+     *
+     * @param  EntityFactory<*>|CountedFactory<*, *>|FactoryBuilder  $factory
+     * @return array{EntityFactory<*>, int|null}
+     */
+    protected static function uncounted(EntityFactory|CountedFactory|FactoryBuilder $factory) : array
+    {
+        $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
+
+        return $factory instanceof CountedFactory ? [$factory->getFactory(), $factory->getCount()] : [$factory, null];
     }
 
     /**
@@ -965,9 +996,9 @@ abstract class EntityFactory
     }
 
     /**
-     * @template TRelated of object
-     * @param  EntityFactory<TRelated>  $factory
-     * @return EntityFactory<TRelated>
+     * @template TFactory of EntityFactory<*>
+     * @param  TFactory  $factory
+     * @return TFactory
      */
     protected function withRecycled(EntityFactory $factory) : EntityFactory
     {
@@ -979,29 +1010,6 @@ abstract class EntityFactory
         $factory->recycle = array_merge_recursive($factory->recycle, $this->recycle);
 
         return $factory;
-    }
-
-    /**
-     * @param  Collection<int, TEntity>  $entities
-     * @return TEntity|Collection<int, TEntity>
-     */
-    protected function result(Collection $entities) : mixed
-    {
-        return $this->count === null ? $entities->first() : $entities;
-    }
-
-    /**
-     * @param  mixed  $result
-     * @return Collection<int, object>
-     */
-    protected function collect($result) : Collection
-    {
-        return $result instanceof Collection ? $result : new Collection([$result]);
-    }
-
-    protected function amount() : int
-    {
-        return $this->count === null ? 1 : max(0, $this->count);
     }
 
     /**

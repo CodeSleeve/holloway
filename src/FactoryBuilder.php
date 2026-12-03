@@ -3,7 +3,7 @@
 namespace CodeSleeve\Holloway;
 
 use Illuminate\Support\Collection;
-use CodeSleeve\Holloway\Factories\{EntityFactory, LegacyEntityFactory};
+use CodeSleeve\Holloway\Factories\{CountedFactory, EntityFactory, LegacyEntityFactory};
 use Faker\Generator as Faker;
 use Illuminate\Database\Eloquent\FactoryBuilder as EloquentFactoryBuilder;
 use InvalidArgumentException;
@@ -92,14 +92,15 @@ class FactoryBuilder extends EloquentFactoryBuilder
 
     /**
      * Return a class-based factory that builds what this builder builds now: its definition, active states, amount and
-     * callbacks. Later changes to this builder don't change the factory. This is how the legacy API runs on the
-     * EntityFactory engine, and how a legacy builder can be given to for(), has() and hasAttached().
+     * callbacks (a CountedFactory when an amount is set). Later changes to this builder don't change the factory. This
+     * is how the legacy API runs on the EntityFactory engine, and how a legacy builder can be given to for(), has()
+     * and hasAttached().
      *
-     * @return EntityFactory<object>
+     * @return EntityFactory<*>|CountedFactory<*, *>
      *
      * @throws InvalidArgumentException
      */
-    public function toEntityFactory() : EntityFactory
+    public function toEntityFactory() : EntityFactory|CountedFactory
     {
         if (!isset($this->definitions[$this->class])) {
             throw new InvalidArgumentException("Unable to locate factory for [{$this->class}].");
@@ -107,13 +108,14 @@ class FactoryBuilder extends EloquentFactoryBuilder
 
         $builder = clone $this;
 
-        return LegacyEntityFactory::fromLegacy(
+        $factory = LegacyEntityFactory::fromLegacy(
             $this->class,
             fn(array $attributes) => $builder->getRawAttributes($attributes),
             fn($entity) => $builder->callAfterMaking(new Collection([$entity])),
-            fn($entity) => $builder->callAfterCreating(new Collection([$entity])),
-            $this->amount
+            fn($entity) => $builder->callAfterCreating(new Collection([$entity]))
         );
+
+        return $this->amount === null ? $factory : $factory->count($this->amount);
     }
 
     /**
