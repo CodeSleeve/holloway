@@ -3,6 +3,7 @@
 namespace CodeSleeve\Holloway;
 
 use Illuminate\Support\Collection;
+use CodeSleeve\Holloway\Factories\{EntityFactory, LegacyEntityFactory};
 use Faker\Generator as Faker;
 use Illuminate\Database\Eloquent\FactoryBuilder as EloquentFactoryBuilder;
 use InvalidArgumentException;
@@ -47,13 +48,7 @@ class FactoryBuilder extends EloquentFactoryBuilder
      */
     public function create(array $attributes = [])
     {
-        $results = $this->make($attributes);
-
-        $this->mapper->factoryInsert($results);
-
-        $this->callAfterCreating($results instanceof Collection ? $results : new Collection([$results]));
-
-        return $results;
+        return $this->toEntityFactory()->create($attributes);
     }
 
     /**
@@ -81,46 +76,44 @@ class FactoryBuilder extends EloquentFactoryBuilder
      */
     public function make(array $attributes = [])
     {
-        if ($this->amount === null) {
-            $instance = $this->makeInstance($attributes);
-
-            $this->callAfterMaking(new Collection([$instance]));
-
-            return $instance;
-        } else {
-            $results = [];
-
-            for ($i = 0; $i < $this->amount; $i++) {
-                $results[] = $this->makeInstance($attributes);
-            }
-
-            $results = new Collection($results);
-
-            $this->callAfterMaking($results);
-
-            return $results;
-        }
+        return $this->toEntityFactory()->make($attributes);
     }
 
     /**
-     * Make an instance of the model with the given attributes.
+     * Get the raw attribute array for a given entity (or a list of them when an amount is set).
      *
      * @param  array  $attributes
-     * @return mixed
+     * @return array
+     */
+    public function raw(array $attributes = [])
+    {
+        return $this->toEntityFactory()->raw($attributes);
+    }
+
+    /**
+     * Return a class-based factory that builds what this builder builds now: its definition, active states, amount and
+     * callbacks. Later changes to this builder don't change the factory. This is how the legacy API runs on the
+     * EntityFactory engine, and how a legacy builder can be given to for(), has() and hasAttached().
+     *
+     * @return EntityFactory<object>
      *
      * @throws InvalidArgumentException
      */
-    protected function makeInstance(array $attributes = [])
+    public function toEntityFactory() : EntityFactory
     {
         if (!isset($this->definitions[$this->class])) {
             throw new InvalidArgumentException("Unable to locate factory for [{$this->class}].");
         }
 
-        $attributes = $this->getRawAttributes($attributes);
-        $record = $this->mapper->instantiateEntity($attributes);
-        $this->mapper->factoryFill($record, $attributes);
+        $builder = clone $this;
 
-        return $record;
+        return LegacyEntityFactory::fromLegacy(
+            $this->class,
+            fn(array $attributes) => $builder->getRawAttributes($attributes),
+            fn($entity) => $builder->callAfterMaking(new Collection([$entity])),
+            fn($entity) => $builder->callAfterCreating(new Collection([$entity])),
+            $this->amount
+        );
     }
 
     /**
@@ -138,6 +131,9 @@ class FactoryBuilder extends EloquentFactoryBuilder
 
             if ($attribute instanceof static) {
                 $attribute = $attribute->mapper->getIdentifier($attribute->create());
+            } elseif ($attribute instanceof EntityFactory) {
+                $entity = $attribute->create();
+                $attribute = Holloway::instance()->getMapper($entity)->getIdentifier($entity);
             }
         }
 

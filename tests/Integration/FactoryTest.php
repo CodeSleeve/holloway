@@ -10,6 +10,7 @@ use Illuminate\Database\Capsule\Manager as Capsule;
 use Illuminate\Support\Collection;
 use CodeSleeve\Holloway\{Factory, Holloway, HollowayServiceProvider};
 use CodeSleeve\Holloway\Tests\Fixtures\Entities\{Pack, PlainPack, Pup};
+use CodeSleeve\Holloway\Tests\Fixtures\Factories\{PackFactory, PupFactory};
 use CodeSleeve\Holloway\Tests\Fixtures\Mappers\SpyPupMapper;
 use CodeSleeve\Holloway\Tests\Helpers\CanBuildTestFixtures;
 
@@ -493,6 +494,73 @@ class FactoryTest extends TestCase
         $this->assertCount(2, $spy->factoryInserts);
         $this->assertSame($pup, $spy->factoryInserts[0]);
         $this->assertSame($pups, $spy->factoryInserts[1]);
+    }
+
+    /** @test */
+    public function a_legacy_builder_can_be_given_to_has_and_its_entities_get_the_parents_key()
+    {
+        // given
+        $this->buildFixtures();
+        $packs = Capsule::table('packs')->count();
+
+        // when
+        $pack = PackFactory::new()->has($this->factory()->of(Pup::class)->times(2), 'pups')->create();
+
+        // then
+        $this->assertCount(2, $pack->pups);
+        $this->assertSame([$pack->id, $pack->id], $pack->pups->map(fn(Pup $pup) => $pup->pack_id)->all());
+        $this->assertSame(2, Capsule::table('pups')->where('pack_id', $pack->id)->count());
+        $this->assertSame($packs + 1, Capsule::table('packs')->count());
+    }
+
+    /** @test */
+    public function a_legacy_builder_can_be_given_to_for_and_as_an_attribute_of_a_class_based_factory()
+    {
+        // given
+        $this->buildFixtures();
+        $factory = $this->factory();
+        $factory->define(Pack::class, fn(Faker $faker) => ['name' => 'Legacy Pack']);
+
+        // when
+        $pup = PupFactory::new()->for($factory->of(Pack::class))->create();
+        $related = PupFactory::new()->create(['pack' => $factory->of(Pack::class)]);
+
+        // then
+        $this->assertSame('Legacy Pack', $pup->pack->name);
+        $this->assertSame($pup->pack->id, $pup->pack_id);
+        $this->assertSame('Legacy Pack', $related->pack->name);
+        $this->assertSame($related->pack->id, $related->pack_id);
+        $this->assertSame(2, Capsule::table('packs')->where('name', 'Legacy Pack')->count());
+    }
+
+    /** @test */
+    public function a_class_based_factory_can_be_an_attribute_of_a_legacy_definition()
+    {
+        // given
+        $this->buildFixtures();
+
+        // when
+        $pup = $this->factory()->of(Pup::class)->create(['pack_id' => PackFactory::new()->state(['name' => 'Class Pack'])]);
+
+        // then
+        $this->assertSame(Capsule::table('packs')->where('name', 'Class Pack')->value('id'), $pup->pack_id);
+    }
+
+    /** @test */
+    public function the_factory_of_a_legacy_builder_is_not_changed_by_later_changes_to_the_builder()
+    {
+        // given
+        $factory = $this->factory();
+        $factory->state(Pup::class, 'white', ['coat' => 'white']);
+        $builder = $factory->of(Pup::class);
+        $entityFactory = $builder->toEntityFactory();
+
+        // when
+        $builder->state('white')->times(2);
+
+        // then
+        $this->assertSame('brindle', $entityFactory->make()->coat);
+        $this->assertSame(['white', 'white'], $builder->make()->map(fn(Pup $pup) => $pup->coat)->all());
     }
 
     /** @test */

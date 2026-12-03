@@ -10,7 +10,7 @@ use Faker\Factory as FakerFactory;
 use Faker\Generator as Faker;
 use Illuminate\Container\Container;
 use Illuminate\Support\{Arr, Collection, Str};
-use CodeSleeve\Holloway\{Holloway, Mapper};
+use CodeSleeve\Holloway\{FactoryBuilder, Holloway, Mapper};
 use CodeSleeve\Holloway\Exceptions\UknownRelationshipException;
 use CodeSleeve\Holloway\Relationships\{BelongsTo, BelongsToMany, HasMany, HasOne, Relationship};
 
@@ -207,11 +207,12 @@ abstract class EntityFactory
      * Set the belongs-to parent of the entities: its key and the relationship. An entity is used as it is; a factory
      * is built (and stored, because its key is needed) once per build and shared by every entity of the build.
      *
-     * @param  object       $parent        An entity, or an EntityFactory
+     * @param  object       $parent        An entity, an EntityFactory or a legacy FactoryBuilder
      * @param  string|null  $relationship  The belongs-to relationship name; found from the parent's class if not given
      */
     public function for(object $parent, ?string $relationship = null) : static
     {
+        $parent = $parent instanceof FactoryBuilder ? $parent->toEntityFactory() : $parent;
         $relatedEntity = $parent instanceof self ? $parent->getEntityClassName() : get_class($parent);
 
         /** @var BelongsTo $found */
@@ -227,10 +228,12 @@ abstract class EntityFactory
      * Create children through a has-one or has-many relationship after each entity is created. The children get the
      * entity's key and the entity's relation is filled with them. Only create() builds children.
      *
-     * @param  EntityFactory<object>  $factory
+     * @param  EntityFactory<object>|FactoryBuilder  $factory
      */
-    public function has(EntityFactory $factory, ?string $relationship = null) : static
+    public function has(EntityFactory|FactoryBuilder $factory, ?string $relationship = null) : static
     {
+        $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
+
         /** @var HasOne|HasMany $found */
         [$name, $found] = $this->findRelationship('has', $factory->getEntityClassName(), $relationship, [HasOne::class, HasMany::class]);
 
@@ -244,11 +247,13 @@ abstract class EntityFactory
      * Create related entities through a belongs-to-many relationship after each entity is created, and insert a pivot
      * row (with the given extra pivot attributes) for each of them. Only create() builds them.
      *
-     * @param  EntityFactory<object>  $factory
-     * @param  array<string, mixed>   $pivot
+     * @param  EntityFactory<object>|FactoryBuilder  $factory
+     * @param  array<string, mixed>                  $pivot
      */
-    public function hasAttached(EntityFactory $factory, array $pivot = [], ?string $relationship = null) : static
+    public function hasAttached(EntityFactory|FactoryBuilder $factory, array $pivot = [], ?string $relationship = null) : static
     {
+        $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
+
         /** @var BelongsToMany $found */
         [$name, $found] = $this->findRelationship('hasAttached', $factory->getEntityClassName(), $relationship, [BelongsToMany::class]);
 
@@ -402,11 +407,7 @@ abstract class EntityFactory
         $explicit = [];
 
         foreach ($this->states as $state) {
-            $stateAttributes = match (true) {
-                $state instanceof Sequence => $state->attributesFor($index, $attributes),
-                $state instanceof Closure  => $state($attributes),
-                default                    => $state,
-            };
+            $stateAttributes = $this->stateAttributes($state, $index, $attributes);
 
             $attributes = array_merge($attributes, $stateAttributes);
             $explicit = [...$explicit, ...array_keys($stateAttributes)];
@@ -418,6 +419,22 @@ abstract class EntityFactory
         $explicit = [...$explicit, ...$parentKeys, ...array_keys($overrides)];
 
         return $this->expandAttributes($attributes, $explicit);
+    }
+
+    /**
+     * Return the attributes of a state for the entity at the given index of the build.
+     *
+     * @param  array<string, mixed>|Closure|Sequence  $state
+     * @param  array<string, mixed>                   $attributes  The attributes resolved so far
+     * @return array<string, mixed>
+     */
+    protected function stateAttributes(array|Closure|Sequence $state, int $index, array $attributes) : array
+    {
+        return match (true) {
+            $state instanceof Sequence => $state->attributesFor($index, $attributes),
+            $state instanceof Closure  => $state($attributes),
+            default                    => $state,
+        };
     }
 
     /**
@@ -443,7 +460,7 @@ abstract class EntityFactory
     }
 
     /**
-     * Resolve Closures and nested factories. A nested factory under the name of a belongs-to relationship becomes
+     * Resolve Closures and nested factories (a legacy FactoryBuilder counts as a factory). A nested factory under the name of a belongs-to relationship becomes
      * the related entity and also sets the foreign key, unless the foreign key was given explicitly (then the factory
      * isn't built at all). Under any other name it becomes the key of the entity it builds. An entity under the name
      * of a belongs-to relationship sets the foreign key too, unless the foreign key was given explicitly.
@@ -461,6 +478,10 @@ abstract class EntityFactory
 
             if ($value instanceof Closure) {
                 $value = $value($attributes);
+            }
+
+            if ($value instanceof FactoryBuilder) {
+                $value = $value->toEntityFactory();
             }
 
             $relationship = $mapper->hasRelationship((string) $key) ? $mapper->getRelationship((string) $key) : null;
