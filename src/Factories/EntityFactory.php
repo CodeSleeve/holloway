@@ -207,16 +207,40 @@ abstract class EntityFactory
      * Set the belongs-to parent of the entities: its key and the relationship. An entity is used as it is; a factory
      * is built (and stored, because its key is needed) once per build and shared by every entity of the build.
      *
-     * @param  object       $parent        An entity, an EntityFactory or a legacy FactoryBuilder
-     * @param  string|null  $relationship  The belongs-to relationship name; found from the parent's class if not given
+     * Give the name of a belongs-to relationship instead to use the factory that the related entity's mapper declares
+     * (its $factory property), optionally with a state for it: for('pack') or for('pack', ['name' => 'Wolves']).
+     *
+     * @param  object|string                                $parent  An entity, an EntityFactory, a legacy FactoryBuilder, or a relationship name
+     * @param  string|array<string, mixed>|Closure|null     $relationshipOrState  With an entity or a factory: the belongs-to relationship name (found
+     *                                                                            from the parent's class if not given). With a relationship name: a state for the parent's factory.
      */
-    public function for(object $parent, ?string $relationship = null) : static
+    public function for(object|string $parent, string|array|Closure|null $relationshipOrState = null) : static
     {
+        if (is_string($parent)) {
+            if (is_string($relationshipOrState)) {
+                throw new InvalidArgumentException(static::class . "::for(): give a relationship name or a parent, not two relationship names.");
+            }
+
+            /** @var BelongsTo $found */
+            $found = $this->namedRelationship('for', $parent, [BelongsTo::class]);
+
+            $factory = clone $this;
+            $factory->parents[] = [$parent, $found, $this->relatedFactory('for', $found, $relationshipOrState)];
+
+            return $factory;
+        }
+
+        if ($relationshipOrState !== null && !is_string($relationshipOrState)) {
+            throw new InvalidArgumentException(
+                static::class . "::for(): a state can only be given with a relationship name (for('pack', [...])); apply it to the parent's factory instead."
+            );
+        }
+
         $parent = $parent instanceof FactoryBuilder ? $parent->toEntityFactory() : $parent;
         $relatedEntity = $parent instanceof self ? $parent->getEntityClassName() : get_class($parent);
 
         /** @var BelongsTo $found */
-        [$name, $found] = $this->findRelationship('for', $relatedEntity, $relationship, [BelongsTo::class]);
+        [$name, $found] = $this->findRelationship('for', $relatedEntity, $relationshipOrState, [BelongsTo::class]);
 
         $factory = clone $this;
         $factory->parents[] = [$name, $found, $parent];
@@ -228,14 +252,41 @@ abstract class EntityFactory
      * Create children through a has-one or has-many relationship after each entity is created. The children get the
      * entity's key and the entity's relation is filled with them. Only create() builds children.
      *
-     * @param  EntityFactory<object>|FactoryBuilder  $factory
+     * Give the name of the relationship instead of a factory to use the factory that the related entity's mapper
+     * declares (its $factory property): has('pups') makes one child, has('pups', 3) makes three, and
+     * has('pups', 3, ['coat' => 'white']) applies a state (an array or a Closure) to them.
+     *
+     * @param  EntityFactory<object>|FactoryBuilder|string  $factory              A factory, or a relationship name
+     * @param  string|int|null                              $relationshipOrCount  With a factory: the relationship name (found from the factory's
+     *                                                                            entity if not given). With a relationship name: the number of children.
+     * @param  array<string, mixed>|Closure                 $state                With a relationship name: a state for the children's factory
      */
-    public function has(EntityFactory|FactoryBuilder $factory, ?string $relationship = null) : static
+    public function has(EntityFactory|FactoryBuilder|string $factory, string|int|null $relationshipOrCount = null, array|Closure $state = []) : static
     {
+        if (is_string($factory)) {
+            if (is_string($relationshipOrCount)) {
+                throw new InvalidArgumentException(static::class . "::has(): with a relationship name, the second argument is the number of children.");
+            }
+
+            /** @var HasOne|HasMany $found */
+            $found = $this->namedRelationship('has', $factory, [HasOne::class, HasMany::class]);
+
+            $clone = clone $this;
+            $clone->children[] = [$factory, $found, $this->relatedFactory('has', $found, $state, $relationshipOrCount), []];
+
+            return $clone;
+        }
+
+        if (is_int($relationshipOrCount) || $state !== []) {
+            throw new InvalidArgumentException(
+                static::class . "::has(): a count and a state can only be given with a relationship name (has('pups', 3, [...])); use count() and state() on the factory instead."
+            );
+        }
+
         $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
 
         /** @var HasOne|HasMany $found */
-        [$name, $found] = $this->findRelationship('has', $factory->getEntityClassName(), $relationship, [HasOne::class, HasMany::class]);
+        [$name, $found] = $this->findRelationship('has', $factory->getEntityClassName(), $relationshipOrCount, [HasOne::class, HasMany::class]);
 
         $clone = clone $this;
         $clone->children[] = [$name, $found, $factory, []];
@@ -247,18 +298,51 @@ abstract class EntityFactory
      * Create related entities through a belongs-to-many relationship after each entity is created, and insert a pivot
      * row (with the given extra pivot attributes) for each of them. Only create() builds them.
      *
-     * @param  EntityFactory<object>|FactoryBuilder  $factory
-     * @param  array<string, mixed>                  $pivot
+     * Give the name of the relationship instead of a factory to use the factory that the related entity's mapper
+     * declares (its $factory property): hasAttached('tags'), hasAttached('tags', 2, ['pinned' => true]) or
+     * hasAttached('tags', 2, [], ['name' => 'php']) (with a state, an array or a Closure, for the related entities).
+     *
+     * @param  EntityFactory<object>|FactoryBuilder|string  $factory         A factory, or a relationship name
+     * @param  array<string, mixed>|int|null                $pivotOrCount    With a factory: the pivot attributes. With a relationship name: the number of related entities.
+     * @param  string|array<string, mixed>|null             $relationshipOrPivot  With a factory: the relationship name (found from the factory's entity if not
+     *                                                                       given). With a relationship name: the pivot attributes.
+     * @param  array<string, mixed>|Closure                 $state           With a relationship name: a state for the related entities' factory
      */
-    public function hasAttached(EntityFactory|FactoryBuilder $factory, array $pivot = [], ?string $relationship = null) : static
-    {
+    public function hasAttached(
+        EntityFactory|FactoryBuilder|string $factory,
+        array|int|null $pivotOrCount = null,
+        string|array|null $relationshipOrPivot = null,
+        array|Closure $state = []
+    ) : static {
+        if (is_string($factory)) {
+            if (is_array($pivotOrCount) || is_string($relationshipOrPivot)) {
+                throw new InvalidArgumentException(
+                    static::class . "::hasAttached(): with a relationship name, the arguments are the count, the pivot attributes and a state (hasAttached('tags', 2, [...], [...]))."
+                );
+            }
+
+            /** @var BelongsToMany $found */
+            $found = $this->namedRelationship('hasAttached', $factory, [BelongsToMany::class]);
+
+            $clone = clone $this;
+            $clone->children[] = [$factory, $found, $this->relatedFactory('hasAttached', $found, $state, $pivotOrCount), $relationshipOrPivot ?? []];
+
+            return $clone;
+        }
+
+        if (is_int($pivotOrCount) || is_array($relationshipOrPivot) || $state !== []) {
+            throw new InvalidArgumentException(
+                static::class . "::hasAttached(): a count and a state can only be given with a relationship name (hasAttached('tags', 2, [...])); use count() and state() on the factory instead."
+            );
+        }
+
         $factory = $factory instanceof FactoryBuilder ? $factory->toEntityFactory() : $factory;
 
         /** @var BelongsToMany $found */
-        [$name, $found] = $this->findRelationship('hasAttached', $factory->getEntityClassName(), $relationship, [BelongsToMany::class]);
+        [$name, $found] = $this->findRelationship('hasAttached', $factory->getEntityClassName(), $relationshipOrPivot, [BelongsToMany::class]);
 
         $clone = clone $this;
-        $clone->children[] = [$name, $found, $factory, $pivot];
+        $clone->children[] = [$name, $found, $factory, $pivotOrCount ?? []];
 
         return $clone;
     }
@@ -630,6 +714,63 @@ abstract class EntityFactory
     }
 
     /**
+     * Return the relationship of the given kind with the given name on this factory's mapper.
+     *
+     * @param  list<class-string<Relationship>>  $kinds
+     */
+    protected function namedRelationship(string $method, string $name, array $kinds) : Relationship
+    {
+        $mapper = $this->mapper();
+
+        if (!$mapper->hasRelationship($name)) {
+            throw new UknownRelationshipException(
+                static::class . "::$method(): the [$name] relationship hasn't been defined on the " . get_class($mapper) . ' mapper.'
+            );
+        }
+
+        $relationship = $mapper->getRelationship($name);
+
+        if (!array_filter($kinds, fn($kind) => $relationship instanceof $kind)) {
+            throw new InvalidArgumentException(
+                static::class . "::$method(): the [$name] relationship on the " . get_class($mapper) . ' mapper is a '
+                . class_basename($relationship) . " relationship to [{$relationship->getEntityName()}]; $method() needs a "
+                . implode(' or ', array_map('class_basename', $kinds)) . ' relationship.'
+            );
+        }
+
+        return $relationship;
+    }
+
+    /**
+     * Return a new instance of the factory that the mapper of the relationship's entity declares, with the given state
+     * and count applied.
+     *
+     * @param  array<string, mixed>|Closure|null  $state
+     * @return EntityFactory<object>
+     */
+    protected function relatedFactory(string $method, Relationship $relationship, array|Closure|null $state, ?int $count = null) : EntityFactory
+    {
+        $entity = (string) $relationship->getEntityName();
+        $mapper = Holloway::instance()->getMapper($entity);
+        $factoryClass = $mapper->getFactory();
+
+        if ($factoryClass === null) {
+            throw new LogicException(
+                static::class . "::$method(): the [{$relationship->getName()}] relationship leads to [$entity], but its mapper, " . get_class($mapper)
+                . ', declares no factory. Set the $factory property of ' . get_class($mapper) . " to the class of [$entity]'s factory, or pass a factory instead of the relationship name."
+            );
+        }
+
+        $factory = $factoryClass::new();
+
+        if ($state !== null && $state !== []) {
+            $factory = $factory->state($state);
+        }
+
+        return $count === null ? $factory : $factory->count($count);
+    }
+
+    /**
      * Find the relationship of the given kind to the given entity class on this factory's mapper: the named one, or
      * the only one there is when no name is given.
      *
@@ -644,18 +785,12 @@ abstract class EntityFactory
         $leadsTo = fn($relationship) => is_a($relatedEntity, (string) $relationship->getEntityName(), true);
 
         if ($name !== null) {
-            if (!$mapper->hasRelationship($name)) {
-                throw new UknownRelationshipException(
-                    static::class . "::$method(): the [$name] relationship hasn't been defined on the " . get_class($mapper) . ' mapper.'
-                );
-            }
+            $relationship = $this->namedRelationship($method, $name, $kinds);
 
-            $relationship = $mapper->getRelationship($name);
-
-            if (!$isKind($relationship) || !$leadsTo($relationship)) {
+            if (!$leadsTo($relationship)) {
                 throw new InvalidArgumentException(
-                    static::class . "::$method(): the [$name] relationship on the " . get_class($mapper) . " mapper is a "
-                    . class_basename($relationship) . " relationship to [{$relationship->getEntityName()}]; $method() needs a $kindNames relationship to [$relatedEntity]."
+                    static::class . "::$method(): the [$name] relationship on the " . get_class($mapper) . " mapper leads to [{$relationship->getEntityName()}]; "
+                    . "$method() was given a factory or an entity of [$relatedEntity]."
                 );
             }
 
