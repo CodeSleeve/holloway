@@ -203,58 +203,52 @@ $userMapper->store($users);
 
 ## Factory Integration
 
-### Factory Creation
+Holloway's test factories use the legacy Laravel factory API (`laravel/legacy-factories`): definitions are closures registered with `$factory->define()`, and `factory()` builds entities from them. Holloway never touches your entity class to do this:
 
-Holloway integrates with Laravel-style factories:
+1. The mapper creates an empty entity with `instantiateEntity()` (no constructor call).
+2. Holloway fills it by calling `mapperFill()` on the entity with the definition's attributes. You implement `mapperFill()`; Holloway does not know or care how it sets your properties (see [Entity Hydration](../core-concepts/entity-hydration.md)).
+3. `create()` stores it through the mapper's `factoryInsert()`, which calls `store()` unless you override it.
+
+### Defining Factories
 
 ```php
-$userMapper = Holloway::instance()->getMapper(User::class);
+use App\Entities\User;
+use Faker\Generator as Faker;
 
-// Using legacy factory syntax (pre-Laravel 8)
-// Create single entity
-$user = factory(User::class)->create();
+$factory->define(User::class, function (Faker $faker, array $attributes) {
+    return [
+        'name' => $faker->name,
+        'email' => $faker->unique()->safeEmail,
+        'role' => UserRole::User,
+    ];
+});
 
-// Create multiple entities
-$users = factory(User::class, 10)->create();
+$factory->state(User::class, 'admin', ['role' => UserRole::Admin]);
 
-// Create with specific attributes
-$admin = factory(User::class)->state('admin')->create();
+$factory->afterCreating(User::class, function (User $user, Faker $faker) {
+    // runs once for each stored user
+});
 ```
 
-### Factory Implementation
+### Factory Creation
 
 ```php
-class UserFactory extends Factory
-{
-    protected string $mapper = UserMapper::class;
-    
-    public function definition(): array
-    {
-        return [
-            'name' => $this->faker->name,
-            'email' => $this->faker->unique()->safeEmail,
-            'role' => UserRole::User,
-        ];
-    }
-    
-    public function admin(): self
-    {
-        return $this->state(function (array $attributes) {
-            return [
-                'role' => UserRole::Admin,
-            ];
-        });
-    }
-    
-    public function withProfile(): self
-    {
-        return $this->afterCreating(function (User $user) {
-            $profileMapper = Holloway::instance()->getMapper(UserProfile::class);
-            $profile = new UserProfile($user->getId(), $this->faker->text(200));
-            $profileMapper->store($profile);
-        });
-    }
-}
+use function CodeSleeve\Holloway\factory;
+
+// Make one entity without storing it
+$user = factory(User::class)->make();
+
+// Create (store) one entity
+$user = factory(User::class)->create();
+
+// Create several
+$users = factory(User::class, 10)->create();
+
+// Apply a state and override attributes
+$admin = factory(User::class)->state('admin')->create(['name' => 'Ada']);
+
+// A builder as an attribute value creates the related entity and stores its key
+$post = factory(Post::class)->create(['user_id' => factory(User::class)]);
 ```
 
 ### Custom Factory Insert
