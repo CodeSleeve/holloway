@@ -66,4 +66,31 @@ abstract class BaseRelationship implements Relationship
     {
         return $this->name;
     }
+
+    /**
+     * Return the table of the related entities.
+     */
+    public function getTable() : string
+    {
+        return $this->table;
+    }
+
+    /**
+     * Return the name of the foreign key column. For a belongsTo relationship it's the column on this
+     * mapper's table; for a hasOne or hasMany it's the column on the related table; for a belongsToMany
+     * it's the key column of the related table.
+     */
+    public function getForeignKeyName() : string
+    {
+        return $this->foreignKeyName;
+    }
+
+    /**
+     * Return the name of the local key column. For a belongsTo relationship it's the key column on the
+     * related (owning) table; for a hasOne, hasMany or belongsToMany it's the key column of this mapper's table.
+     */
+    public function getLocalKeyName() : string
+    {
+        return $this->localKeyName;
+    }
 }
