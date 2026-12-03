@@ -22,6 +22,10 @@
 #   CountedFactoryMethodsExtension resolves the state methods that a counted factory
 #   (PupFactory::new()->count(3)) forwards to its factory, and keeps the result plural.
 #
+#   FactoryRelationshipRule (with its two collectors) reports a relationship name given to
+#   has('name'), for('name') or hasAttached('name') that the factory's mapper doesn't declare.
+#   The factory's mapper is the one whose $factory property names it.
+#
 #   GetMapperReturnTypeExtension makes Holloway::getMapper(Pup::class) return
 #   Mapper<Pup> so the type chain holds when going through the registry.
 #
@@ -53,3 +57,18 @@ services:
         class: CodeSleeve\Holloway\PhpStan\Extension\CountedFactoryMethodsExtension
         tags:
             - phpstan.broker.methodsClassReflectionExtension
+
+    -
+        class: CodeSleeve\Holloway\PhpStan\Extension\MapperRelationshipsCollector
+        tags:
+            - phpstan.collector
+
+    -
+        class: CodeSleeve\Holloway\PhpStan\Extension\FactoryRelationshipCallsCollector
+        tags:
+            - phpstan.collector
+
+    -
+        class: CodeSleeve\Holloway\PhpStan\Extension\FactoryRelationshipRule
+        tags:
+            - phpstan.rules.rule

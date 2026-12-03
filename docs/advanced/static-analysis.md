@@ -78,7 +78,25 @@ PostFactory::new()->count(3)->published();         // CountedFactory<Post, PostF
 
 A `CountedFactory` forwards the state methods of its factory (`published()` above) through `__call()`. The extension resolves them from the factory class, checks their arguments against the state method's own signature, and keeps the result a `CountedFactory`. Only public methods that the factory class declares and that return a factory are forwarded.
 
-The relationship names given to `for('author')`, `has('posts')` and `hasAttached('tags')` are not checked: which mapper an entity uses is decided when mappers are registered at runtime, and relationships are declared by running `defineRelations()`, so PHPStan can't see them.
+### Relationship names
+
+A relationship name given to `for('author')`, `has('posts')` or `hasAttached('tags')` is checked against the mapper whose `$factory` property names the factory (on a counted factory too):
+
+```php
+UserFactory::new()->has('psots', 3);
+// UserFactory::has('psots'): UserMapper has no relationship named 'psots'.   (holloway.factoryRelationship)
+```
+
+The mapper's relationships are the literal names in its `defineRelations()` (`$this->hasMany('posts', ...)` and the other relationship methods), including the ones it inherits or gets from `parent::defineRelations()`. When several mappers name the same factory, a name that any of them declares is accepted. The check runs on the whole analysis, so the mappers must be among the analysed paths.
+
+Nothing is reported, rather than guessing, when:
+
+- the name isn't a constant string, or a factory or an entity is given instead of a name;
+- no analysed mapper names the factory;
+- one of the factory's mappers has a relationship name that isn't a literal string, or makes any other call in `defineRelations()` (it might declare relationships that can't be seen), or extends a mapper that isn't analysed;
+- only some files are analysed (for example by an editor integration).
+
+The check only looks at names. Whether the relationship is of the right kind (a has-many for `has()`, and so on) is still checked when the factory runs.
 
 ## Higher rule levels
 
