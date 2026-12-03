@@ -20,6 +20,7 @@ class TypeInferenceTest extends TypeInferenceTestCase
         yield from self::gatherAssertTypes(__DIR__ . '/data/mapper-overrides.inc');
         yield from self::gatherAssertTypes(__DIR__ . '/data/scopes.inc');
         yield from self::gatherAssertTypes(__DIR__ . '/data/mapper-unions.inc');
+        yield from self::gatherAssertTypes(__DIR__ . '/data/factories.inc');
     }
 
     /**
