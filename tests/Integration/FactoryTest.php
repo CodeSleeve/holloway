@@ -191,6 +191,42 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_creates_the_entity_of_a_builder_attribute_and_uses_its_key()
+    {
+        // given
+        $factory = $this->factory();
+        $factory->define(Pack::class, fn(Faker $faker) => ['name' => 'Factory Pack']);
+
+        // when
+        $pup = $factory->of(Pup::class)->create(['pack_id' => $factory->of(Pack::class)]);
+
+        // then
+        $packId = Capsule::table('packs')->where('name', 'Factory Pack')->value('id');
+        $this->assertNotNull($packId);
+        $this->assertSame($packId, $pup->pack_id);
+        $this->assertSame($packId, Capsule::table('pups')->where('id', $pup->id)->value('pack_id'));
+    }
+
+    /** @test */
+    public function it_creates_a_separate_entity_for_each_entity_that_uses_a_builder_attribute()
+    {
+        // given
+        $factory = $this->factory();
+        $count = 0;
+        $factory->define(Pack::class, function (Faker $faker) use (&$count) {
+            return ['name' => 'Factory Pack ' . ++$count];
+        });
+
+        // when
+        $pups = $factory->of(Pup::class)->times(2)->create(['pack_id' => $factory->of(Pack::class)]);
+
+        // then
+        $this->assertCount(2, $pups);
+        $this->assertNotSame($pups[0]->pack_id, $pups[1]->pack_id);
+        $this->assertSame(2, Capsule::table('packs')->where('name', 'like', 'Factory Pack %')->count());
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then
