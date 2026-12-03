@@ -227,6 +227,37 @@ class FactoryTest extends TestCase
     }
 
     /** @test */
+    public function it_creates_many_entities_from_a_list_of_attributes()
+    {
+        // given
+        $this->buildFixtures();
+
+        // when
+        $pups = $this->factory()->of(Pup::class)->createMany([['first_name' => 'One'], ['first_name' => 'Two']]);
+
+        // then
+        $this->assertInstanceOf(Collection::class, $pups);
+        $this->assertSame(['One', 'Two'], $pups->map(fn(Pup $pup) => $pup->first_name)->all());
+        $this->assertCount(2, $pups->filter(fn(Pup $pup) => $pup->id !== null));
+        $this->assertSame(8, Capsule::table('pups')->count());
+    }
+
+    /** @test */
+    public function it_creates_nothing_when_create_many_is_given_no_attributes()
+    {
+        // given
+        $this->buildFixtures();
+
+        // when
+        $pups = $this->factory()->of(Pup::class)->createMany([]);
+
+        // then
+        $this->assertInstanceOf(Collection::class, $pups);
+        $this->assertCount(0, $pups);
+        $this->assertSame(6, Capsule::table('pups')->count());
+    }
+
+    /** @test */
     public function it_throws_when_there_is_no_definition_for_an_entity()
     {
         // then

@@ -57,6 +57,23 @@ class FactoryBuilder extends EloquentFactoryBuilder
     }
 
     /**
+     * Create a collection of entities, one per set of attributes, and persist them to the database.
+     *
+     * @param  iterable  $records
+     * @return Collection
+     */
+    public function createMany(iterable $records)
+    {
+        $results = [];
+
+        foreach ($records as $attributes) {
+            $results[] = $this->create($attributes);
+        }
+
+        return new Collection($results);
+    }
+
+    /**
      * Create a collection of models.
      *
      * @param  array  $attributes
